@@ -56,6 +56,13 @@ pwsh -File tools/refresh-github-auth.ps1 -Clear   # 移除认证头
 ```
 
 - `.github/workflows/verify.yml`：push 或 PR 到 `main` 时校验提交信息格式，并扫描疑似密钥（GitHub token、AWS key、私钥）。
+- `tools/push.ps1`：网络受限、直连 `github.com` 失败时用它推送，会自动拉起本地隧道再执行 `git push`。
+
+```powershell
+pwsh -File tools/push.ps1
+```
+
+- `tools/github-tunnel.js`：本地 CONNECT 隧道，把 `github.com` 固定到可用边缘 IP，其余域名走指定 DNS 解析，供 `push.ps1` 使用。
 
 ## 提交校验钩子
 

@@ -4,7 +4,7 @@
 
   var KEY_COUNT = 25;
   var ROW_HEIGHT = 18;
-  var COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6'];
+  var COLORS = ['#0f766e', '#b45309', '#7c3aed', '#be123c', '#0369a1', '#4d7c0f'];
 
   function createPianoRoll(canvas) {
     var ctx = canvas.getContext('2d');
@@ -60,7 +60,7 @@
       var height = KEY_COUNT * ROW_HEIGHT;
 
       ctx.clearRect(0, 0, width, height);
-      ctx.fillStyle = '#f8fafc';
+      ctx.fillStyle = '#faf8f4';
       ctx.fillRect(0, 0, width, height);
 
       // 黑白键行背景，方便对齐音高
@@ -68,13 +68,13 @@
       for (var key = 0; key < KEY_COUNT; key += 1) {
         var midi = key + 54;
         if (blackKeys.indexOf(midi % 12) !== -1) {
-          ctx.fillStyle = '#eef2f7';
+          ctx.fillStyle = '#f2efe8';
           ctx.fillRect(0, rowY(key), width, ROW_HEIGHT);
         }
       }
 
       if (!song) {
-        ctx.fillStyle = '#94a3b8';
+        ctx.fillStyle = '#8a857c';
         ctx.font = '13px system-ui, sans-serif';
         ctx.fillText('导入 MIDI 后在这里查看音符', 18, 32);
         return;
@@ -86,13 +86,13 @@
       // 时间网格：每秒一条主线，缩放足够大时补 tick 线
       if (song.tickRate) {
         var stepTicks = pxPerTick >= 8 ? 1 : (pxPerTick >= 4 ? 5 : 10);
-        ctx.strokeStyle = '#e2e8f0';
+        ctx.strokeStyle = '#e4e0d8';
         ctx.lineWidth = 1;
         for (var tick = Math.floor(startTick / stepTicks) * stepTicks; tick <= endTick; tick += stepTicks) {
           var x = tick * pxPerTick - scrollX;
           if (x < 0) continue;
           var major = tick % (song.tickRate * 1) === 0;
-          ctx.strokeStyle = major ? '#cbd5e1' : '#eef2f7';
+          ctx.strokeStyle = major ? '#d3cec3' : '#f2efe8';
           ctx.beginPath();
           ctx.moveTo(x + 0.5, 0);
           ctx.lineTo(x + 0.5, height);
@@ -122,7 +122,7 @@
 
       if (playheadTick !== null) {
         var headX = playheadTick * pxPerTick - scrollX;
-        ctx.strokeStyle = '#ef4444';
+        ctx.strokeStyle = '#b42318';
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(headX, 0);

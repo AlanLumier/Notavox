@@ -32,6 +32,18 @@
 
 一次提交只做一件事；重要变更在 commit body 补充改动说明与风险点。
 
+## 远程仓库与推送
+
+- 远程 `origin`：`https://github.com/AlanLumier/Notavox.git`，主分支 `main`。
+- 每次改动完成并通过验证后立即上传，不积压本地提交：
+
+```bash
+git push origin main
+```
+
+- 提交身份固定为 `Alanlumier <1957784559@qq.com>`，已写入仓库本地配置，克隆到其他机器时需重新设置。
+- 受限环境下 schannel 无法获取系统凭据，本仓库已单独设置 `http.sslBackend=openssl`；普通终端可自行改回。
+
 ## 提交校验钩子
 
 仓库自带 `.githooks/commit-msg`，默认不写入本地配置，需要时手动启用：

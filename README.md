@@ -6,6 +6,8 @@
 
 - `AGENTS.md`：开发行为规范，改动前先读
 - `.githooks/`：约定式提交校验钩子
+- `.github/workflows/`：CI 校验（提交信息、密钥特征）
+- `tools/`：命令行辅助脚本
 - 工具/页面各自独立目录，内含 `index.html` 与 `README.md`（功能、打开方式、本地存储说明）
 
 ## 打开方式
@@ -43,6 +45,17 @@ git push origin main
 
 - 提交身份固定为 `Alanlumier <1957784559@qq.com>`，已写入仓库本地配置，克隆到其他机器时需重新设置。
 - 受限环境下 schannel 无法获取系统凭据，本仓库已单独设置 `http.sslBackend=openssl`；普通终端可自行改回。
+
+## 工具与自动化
+
+- `tools/refresh-github-auth.ps1`：从 `gh` 已登录账户取 token，写入仓库本地认证头，token 轮换或换机后执行一次即可恢复推送。
+
+```powershell
+pwsh -File tools/refresh-github-auth.ps1
+pwsh -File tools/refresh-github-auth.ps1 -Clear   # 移除认证头
+```
+
+- `.github/workflows/verify.yml`：push 或 PR 到 `main` 时校验提交信息格式，并扫描疑似密钥（GitHub token、AWS key、私钥）。
 
 ## 提交校验钩子
 

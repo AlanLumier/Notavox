@@ -614,7 +614,166 @@ test('撤销快照保留每音符音色', () => {
   assertEqual(restored.instrument, 'bit', '还原后的音色');
 });
 
-console.log('\n[14] gzip 压缩');
+console.log('\n[14] 蛇形折叠布局');
+
+function signalMap(layout) {
+  const map = new Map();
+  const sx = layout.size.x;
+  const sz = layout.size.z;
+  for (let z = 0; z < sz; z += 1) {
+    for (let x = 0; x < sx; x += 1) {
+      const index = layout.grid[x + z * sx + 1 * sx * sz];
+      if (!index) continue;
+      map.set(x + ',' + z, layout.palette[index]);
+    }
+  }
+  return map;
+}
+
+function leverSupportKey(layout) {
+  const sx = layout.size.x;
+  const sz = layout.size.z;
+  for (let z = 0; z < sz; z += 1) {
+    for (let x = 0; x < sx; x += 1) {
+      const index = layout.grid[x + z * sx + 2 * sx * sz];
+      if (index && layout.palette[index].name === 'minecraft:lever') return x + ',' + z;
+    }
+  }
+  return null;
+}
+
+// 零延时传播（粉/石块/音符盒）与中继器 +1 的红石语义，用来验证折返后节奏没被打乱
+function computeDelays(layout, startKey) {
+  const map = signalMap(layout);
+  const delays = new Map();
+  const queue = [{ key: startKey, delay: 0 }];
+
+  function relax(key, delay) {
+    const current = delays.get(key);
+    if (current !== undefined && current <= delay) return;
+    delays.set(key, delay);
+    queue.push({ key: key, delay: delay });
+  }
+
+  relax(startKey, 0);
+
+  while (queue.length) {
+    queue.sort((a, b) => a.delay - b.delay);
+    const item = queue.shift();
+    if (item.delay > delays.get(item.key)) continue;
+
+    const parts = item.key.split(',');
+    const x = Number(parts[0]);
+    const z = Number(parts[1]);
+    const state = map.get(item.key);
+    if (!state) continue;
+
+    if (state.name === 'minecraft:repeater') {
+      const front = state.props.facing === 'east' ? x + 1 : x - 1;
+      relax(front + ',' + z, item.delay + 1);
+      continue;
+    }
+
+    if (state.name === 'minecraft:redstone_wire' || state.name === 'minecraft:stone' || state.name === 'minecraft:note_block') {
+      [[x + 1, z], [x - 1, z], [x, z + 1], [x, z - 1]].forEach((pair) => {
+        const key = pair[0] + ',' + pair[1];
+        const neighbor = map.get(key);
+        if (!neighbor) return;
+
+        if (neighbor.name === 'minecraft:redstone_wire' || neighbor.name === 'minecraft:stone') {
+          relax(key, item.delay);
+        } else if (neighbor.name === 'minecraft:note_block') {
+          if (state.name !== 'minecraft:note_block') relax(key, item.delay);
+        } else if (neighbor.name === 'minecraft:repeater') {
+          const back = neighbor.props.facing === 'east' ? pair[0] - 1 : pair[0] + 1;
+          if (back === x) relax(key, item.delay);
+        }
+      });
+    }
+  }
+
+  return delays;
+}
+
+function buildEveryTickSong(ticks) {
+  const notes = [];
+  for (let tick = 0; tick < ticks; tick += 1) {
+    notes.push({ tick: tick, key: tick % 25, velocity: 100 });
+  }
+  return {
+    tickRate: 10, ticks: ticks, durationSec: ticks / 10,
+    stats: { foldedNotes: 0, clampedNotes: 0, droppedNotes: 0 },
+    layers: [{ name: 'L', instrument: 'harp', instrumentBlock: 'minecraft:dirt', muted: false, notes: notes }]
+  };
+}
+
+test('折返后 X 长度大幅缩短', () => {
+  const cadence = buildEveryTickSong(100);
+  const straight = Layout.build(cadence, { fold: false });
+  const folded = Layout.build(cadence, { fold: true, rowTicks: 16 });
+
+  assertEqual(folded.layout, 'folded', '布局模式');
+  assert(folded.size.x < straight.size.x / 3, 'X 应缩到三分之一以内，实际 ' + folded.size.x + ' / ' + straight.size.x);
+  assert(folded.size.z > straight.size.z, 'Z 会变长');
+});
+
+test('折返后每个音符依旧能从拉杆一路驱动', () => {
+  const cadence = buildEveryTickSong(40);
+  const folded = Layout.build(cadence, { fold: true, rowTicks: 8 });
+  const start = leverSupportKey(folded);
+  assert(start !== null, '没找到拉杆');
+
+  const delays = computeDelays(folded, start);
+  folded.events.forEach((event) => {
+    const key = event.x + ',' + event.z;
+    assert(delays.has(key), 'tick ' + event.tick + ' 的音符没有被驱动到（' + key + '）');
+  });
+});
+
+test('跨行折返不引入额外延迟', () => {
+  const cadence = buildEveryTickSong(40);
+  const folded = Layout.build(cadence, { fold: true, rowTicks: 8 });
+  const delays = computeDelays(folded, leverSupportKey(folded));
+
+  const sorted = folded.events.slice().sort((a, b) => a.tick - b.tick);
+  for (let i = 1; i < sorted.length; i += 1) {
+    const before = delays.get(sorted[i - 1].x + ',' + sorted[i - 1].z);
+    const current = delays.get(sorted[i].x + ',' + sorted[i].z);
+    assertEqual(current - before, 1, 'tick ' + sorted[i].tick + ' 与上一 tick 的延迟差');
+  }
+});
+
+test('直链布局同样满足逐 tick 递增', () => {
+  const cadence = buildEveryTickSong(20);
+  const straight = Layout.build(cadence, { fold: false });
+  const delays = computeDelays(straight, leverSupportKey(straight));
+
+  const sorted = straight.events.slice().sort((a, b) => a.tick - b.tick);
+  for (let i = 1; i < sorted.length; i += 1) {
+    const before = delays.get(sorted[i - 1].x + ',' + sorted[i - 1].z);
+    const current = delays.get(sorted[i].x + ',' + sorted[i].z);
+    assertEqual(current - before, 1, 'tick ' + sorted[i].tick + ' 的延迟差');
+  }
+});
+
+test('多声部折叠时总线不会串到折返粉', () => {
+  const cadence = buildEveryTickSong(24);
+  const twoLayers = {
+    tickRate: 10, ticks: cadence.ticks, durationSec: cadence.durationSec, stats: cadence.stats,
+    layers: [
+      JSON.parse(JSON.stringify(cadence.layers[0])),
+      Object.assign(JSON.parse(JSON.stringify(cadence.layers[0])), { name: 'L2', instrument: 'bell', instrumentBlock: 'minecraft:gold_block' })
+    ]
+  };
+
+  // 若总线与折返粉串电，第二个声部的音会被总线直接点亮（延迟 0），而不是从各自起点走一格
+  const folded = Layout.build(twoLayers, { fold: true, rowTicks: 8 });
+  const delays = computeDelays(folded, leverSupportKey(folded));
+  const secondLayer = folded.events.filter((event) => event.layer === 1).sort((a, b) => a.tick - b.tick);
+  assert(secondLayer.length > 0, '第二个声部没有音符');
+  assertEqual(delays.get(secondLayer[0].x + ',' + secondLayer[0].z), 1, '第二个声部首个音应在 1 个中继器之后');
+});
+console.log('\n[15] gzip 压缩');
 (async () => {
   const compressed = await Litematica.gzip(built.bytes);
   const restored = zlib.gunzipSync(Buffer.from(compressed));

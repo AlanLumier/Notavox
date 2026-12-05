@@ -11,6 +11,8 @@
     transpose: 0,
     maxLayers: 3,
     durationLimit: 90,
+    layoutMode: 'folded',
+    rowTicks: 32,
     trimSilence: true,
     scale: 'off',
     sensitivity: 'normal',
@@ -34,6 +36,8 @@
     autoTuneBtn: document.getElementById('autoTuneBtn'),
     maxLayers: document.getElementById('maxLayers'),
     durationLimit: document.getElementById('durationLimit'),
+    layoutMode: document.getElementById('layoutMode'),
+    rowTicks: document.getElementById('rowTicks'),
     trimSilence: document.getElementById('trimSilence'),
     audioScale: document.getElementById('audioScale'),
     audioSensitivity: document.getElementById('audioSensitivity'),
@@ -127,6 +131,8 @@
     el.transpose.value = settings.transpose;
     el.maxLayers.value = String(settings.maxLayers);
     el.durationLimit.value = String(settings.durationLimit);
+    el.layoutMode.value = settings.layoutMode || 'folded';
+    el.rowTicks.value = String(settings.rowTicks || 32);
     el.trimSilence.checked = settings.trimSilence !== false;
     el.audioScale.value = settings.scale || 'off';
     el.audioSensitivity.value = settings.sensitivity || 'normal';
@@ -142,6 +148,8 @@
       transpose: Number(el.transpose.value) || 0,
       maxLayers: Number(el.maxLayers.value) || 3,
       durationLimit: Number(el.durationLimit.value) || 90,
+      layoutMode: el.layoutMode.value,
+      rowTicks: Number(el.rowTicks.value) || 32,
       trimSilence: el.trimSilence.checked,
       scale: el.audioScale.value,
       sensitivity: el.audioSensitivity.value,
@@ -424,10 +432,18 @@
     el.progressRange.max = String(Math.max(1, state.song.ticks));
   }
 
+  function layoutOptions() {
+    var settings = readSettings();
+    return {
+      fold: settings.layoutMode !== 'straight',
+      rowTicks: settings.rowTicks
+    };
+  }
+
   function refreshLayout() {
     if (!state.song) return;
     try {
-      state.layout = Layout.build(state.song, {});
+      state.layout = Layout.build(state.song, layoutOptions());
       el.exportBtn.disabled = false;
     } catch (error) {
       state.layout = null;
@@ -991,7 +1007,7 @@
     roll.setZoom(Number(el.zoomRange.value));
   });
 
-  [el.transpose, el.maxLayers, el.durationLimit, el.mcVersion, el.trimSilence].forEach(function (input) {
+  [el.transpose, el.maxLayers, el.durationLimit, el.mcVersion, el.trimSilence, el.layoutMode, el.rowTicks].forEach(function (input) {
     input.addEventListener('change', function () {
       saveSettings(readSettings());
       if (state.parsed) rebuild();

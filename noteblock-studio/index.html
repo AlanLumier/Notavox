@@ -106,6 +106,22 @@
             <option value="300">300 秒</option>
           </select>
         </label>
+        <label class="field">
+          <span>排布方式</span>
+          <select id="layoutMode">
+            <option value="folded" selected>蛇形折叠</option>
+            <option value="straight">直链</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>每行 tick</span>
+          <select id="rowTicks">
+            <option value="16">16（更短）</option>
+            <option value="32" selected>32</option>
+            <option value="48">48</option>
+            <option value="64">64（更宽）</option>
+          </select>
+        </label>
       </div>
       <label class="check-row">
         <input type="checkbox" id="trimSilence" checked>

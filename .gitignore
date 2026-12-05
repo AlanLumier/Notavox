@@ -21,7 +21,9 @@ npm-debug.log*
 .tmp/
 tmp/
 
-# 本地环境变量，避免密钥误入版本库
+# 本地环境变量与凭据，避免密钥误入版本库
 .env
 .env.local
 .env.*.local
+.git-credentials
+*.tmp

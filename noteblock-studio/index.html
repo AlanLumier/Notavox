@@ -111,6 +111,32 @@
         <input type="checkbox" id="trimSilence" checked>
         <span>裁剪开头静音</span>
       </label>
+      <div class="field-grid">
+        <label class="field">
+          <span>音阶吸附</span>
+          <select id="audioScale">
+            <option value="off">关闭（半音）</option>
+            <option value="major">大调</option>
+            <option value="minor">小调</option>
+            <option value="pentatonic">五声音阶</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>分析灵敏度</span>
+          <select id="audioSensitivity">
+            <option value="loose">宽松（安静素材）</option>
+            <option value="normal" selected>标准</option>
+            <option value="strict">严格（噪声多）</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>音域偏好</span>
+          <select id="audioEmphasis">
+            <option value="melody" selected>旋律优先</option>
+            <option value="none">原样（纯低音素材）</option>
+          </select>
+        </label>
+      </div>
       <div class="button-row">
         <button class="button button-secondary" id="autoTuneBtn" disabled>
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">

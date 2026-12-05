@@ -260,7 +260,7 @@ test('解包结果与 grid 完全一致', () => {
 console.log('\n[8] 音频旋律提取');
 
 function sineWave(frequency, seconds, rate, amplitude) {
-  const sampleRate = rate || 4000;
+  const sampleRate = rate || 8000;
   const data = new Float32Array(Math.floor(seconds * sampleRate));
   for (let i = 0; i < data.length; i += 1) {
     data[i] = Math.sin((2 * Math.PI * frequency * i) / sampleRate) * (amplitude || 0.5);
@@ -270,24 +270,55 @@ function sineWave(frequency, seconds, rate, amplitude) {
 
 test('440Hz 单帧能识别出基频', () => {
   const frame = sineWave(440, 0.2).subarray(0, 512);
-  const frequency = AudioPitch.detectPitch(frame, 4000);
+  const frequency = AudioPitch.detectPitch(frame, 8000);
   assert(frequency !== null, '没有识别到基频');
   assert(Math.abs(frequency - 440) < 12, '频率偏差过大: ' + frequency);
 });
 
+test('低音不会被压成低八度', () => {
+  const result = AudioPitch.extract(sineWave(220, 1.0), 8000);
+  assertEqual(result.notes.length, 1, '音符数');
+  assertEqual(result.notes[0].midi, 57, '220Hz 应识别为 A3(57)');
+});
+
 test('静音不产生音符', () => {
-  const result = AudioPitch.extract(new Float32Array(4000), 4000);
+  const result = AudioPitch.extract(new Float32Array(8000), 8000);
   assertEqual(result.notes.length, 0, '静音音符数');
 });
 
 test('两个不同音高切成两个音符', () => {
-  const data = new Float32Array(4000 * 1.2);
+  const data = new Float32Array(8000 * 1.2);
   data.set(sineWave(440, 0.6), 0);
-  data.set(sineWave(660, 0.6), 2400);
-  const result = AudioPitch.extract(data, 4000);
+  data.set(sineWave(660, 0.6), 4800);
+  const result = AudioPitch.extract(data, 8000);
   assertEqual(result.notes.length, 2, '音符数');
-  assert(Math.abs(result.notes[0].midi - 69) <= 1, '第一个音应为 A4(69)，实际 ' + result.notes[0].midi);
-  assert(Math.abs(result.notes[1].midi - 76) <= 1, '第二个音应为 E5(76)，实际 ' + result.notes[1].midi);
+  assertEqual(result.notes[0].midi, 69, '第一个音应为 A4(69)');
+  assertEqual(result.notes[1].midi, 76, '第二个音应为 E5(76)');
+});
+
+test('音阶吸附把半音拉回调内', () => {
+  assertEqual(AudioPitch.snapToScale(61.4, 'major'), 62, 'C# 附近应吸到 D');
+  assertEqual(AudioPitch.snapToScale(61, 'pentatonic'), 60, '五声音阶应吸到 C');
+  assertEqual(AudioPitch.snapToScale(61.4, 'off'), 61, '关闭吸附时四舍五入');
+});
+
+test('旋律优先能把主旋律从强低音里分离出来', () => {
+  const rate = 8000;
+  const data = new Float32Array(rate * 2);
+  const melody = [523, 587, 659, 587];
+  for (let i = 0; i < data.length; i += 1) {
+    const t = i / rate;
+    const index = Math.min(melody.length - 1, Math.floor(t / 0.5));
+    const local = t - index * 0.5;
+    data[i] += 0.45 * Math.exp(-3 * local) * Math.sin(2 * Math.PI * melody[index] * t);
+    data[i] += 0.3 * Math.sin(2 * Math.PI * 110 * t);
+  }
+
+  const result = AudioPitch.extract(data, rate, { scale: 'major' });
+  const pitches = result.notes.map((note) => note.midi);
+  assert(pitches.length >= 3, '音符数太少: ' + pitches.length);
+  const highNotes = pitches.filter((midi) => midi >= 64).length;
+  assert(highNotes >= pitches.length - 1, '应提取到高音旋律，实际: ' + pitches.join(','));
 });
 
 console.log('\n[9] 音域对齐与静音裁剪');

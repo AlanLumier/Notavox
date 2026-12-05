@@ -10,7 +10,10 @@
     transpose: 0,
     maxLayers: 3,
     durationLimit: 90,
-    trimSilence: true
+    trimSilence: true,
+    scale: 'off',
+    sensitivity: 'normal',
+    emphasis: 'melody'
   };
 
   var el = {
@@ -30,6 +33,9 @@
     maxLayers: document.getElementById('maxLayers'),
     durationLimit: document.getElementById('durationLimit'),
     trimSilence: document.getElementById('trimSilence'),
+    audioScale: document.getElementById('audioScale'),
+    audioSensitivity: document.getElementById('audioSensitivity'),
+    audioEmphasis: document.getElementById('audioEmphasis'),
     rebuildBtn: document.getElementById('rebuildBtn'),
     layerCard: document.getElementById('layerCard'),
     layerList: document.getElementById('layerList'),
@@ -53,6 +59,8 @@
     layout: null,
     fileName: '',
     fileType: '',
+    audioData: null,
+    audioWarning: '',
     audioContext: null,
     player: null,
     raf: null
@@ -94,6 +102,9 @@
     el.maxLayers.value = String(settings.maxLayers);
     el.durationLimit.value = String(settings.durationLimit);
     el.trimSilence.checked = settings.trimSilence !== false;
+    el.audioScale.value = settings.scale || 'off';
+    el.audioSensitivity.value = settings.sensitivity || 'normal';
+    el.audioEmphasis.value = settings.emphasis || 'melody';
   }
 
   function readSettings() {
@@ -104,7 +115,10 @@
       transpose: Number(el.transpose.value) || 0,
       maxLayers: Number(el.maxLayers.value) || 3,
       durationLimit: Number(el.durationLimit.value) || 90,
-      trimSilence: el.trimSilence.checked
+      trimSilence: el.trimSilence.checked,
+      scale: el.audioScale.value,
+      sensitivity: el.audioSensitivity.value,
+      emphasis: el.audioEmphasis.value
     };
   }
 
@@ -146,6 +160,8 @@
     try {
       var parsed = MIDI.parse(bytes);
       if (!parsed.noteCount) throw new Error('这个文件里没有音符');
+      state.audioData = null;
+      state.audioWarning = '';
       acceptParsed(parsed, fileName, 'MIDI');
     } catch (error) {
       resetParsed(error.message || 'MIDI 解析失败');
@@ -156,40 +172,79 @@
     setStatus('正在解码音频 …');
 
     getAudioContext().decodeAudioData(buffer).then(function (audioBuffer) {
-      setStatus('正在提取旋律 …');
-      var channel = mixdown(audioBuffer);
-      var extraction = AudioPitch.extract(channel, audioBuffer.sampleRate);
-
-      if (!extraction.notes.length) {
-        throw new Error('这段音频里没有提取到旋律，试试更清晰的单声部片段');
-      }
-
-      var parsed = {
-        format: 'audio',
-        ppq: 0,
-        tracks: [{
-          index: 0,
-          name: '音频旋律',
-          notes: extraction.notes.map(function (note) {
-            return {
-              startSec: note.startSec,
-              endSec: note.endSec,
-              midi: note.midi,
-              velocity: 100,
-              channel: 0,
-              track: 0
-            };
-          })
-        }],
-        durationSec: extraction.durationSec,
-        noteCount: extraction.notes.length,
-        audioStats: extraction.stats
+      state.audioData = {
+        data: mixdown(audioBuffer),
+        sampleRate: audioBuffer.sampleRate,
+        fileName: fileName
       };
-
-      acceptParsed(parsed, fileName, '音频');
+      analyseAudio();
     }).catch(function (error) {
       resetParsed(error && error.message ? error.message : '音频解码失败');
     });
+  }
+
+  function analyseAudio() {
+    if (!state.audioData) return;
+
+    var settings = readSettings();
+    var started = performance.now();
+    setStatus('正在提取旋律 …');
+
+    var extraction;
+    try {
+      extraction = AudioPitch.extract(state.audioData.data, state.audioData.sampleRate, {
+        scale: settings.scale,
+        sensitivity: settings.sensitivity,
+        emphasis: settings.emphasis,
+        maxSeconds: settings.durationLimit
+      });
+    } catch (error) {
+      resetParsed('分析音频失败：' + (error.message || '未知错误'));
+      return;
+    }
+
+    if (!extraction.notes.length) {
+      resetParsed('这段音频里没有提取到旋律：试试灵敏度调「宽松」，或截取旋律更清楚的片段');
+      return;
+    }
+
+    var parsed = {
+      format: 'audio',
+      ppq: 0,
+      tracks: [{
+        index: 0,
+        name: '音频旋律',
+        notes: extraction.notes.map(function (note) {
+          return {
+            startSec: note.startSec,
+            endSec: note.endSec,
+            midi: note.midi,
+            velocity: 100,
+            channel: 0,
+            track: 0
+          };
+        })
+      }],
+      durationSec: extraction.durationSec,
+      noteCount: extraction.notes.length,
+      audioStats: extraction.stats
+    };
+
+    // 音高过于集中通常意味着算法锁在了低音或鼓点上，先提示而不是让用户自己猜
+    if (extraction.notes.length >= 12 && extraction.stats.pitches <= 3) {
+      state.audioWarning = '只提取到 ' + extraction.stats.pitches +
+        ' 个音高，可能锁在了低音/鼓点上：把音阶设为「大调」、灵敏度调到「严格」，或只截取旋律清楚的片段再试';
+    } else {
+      state.audioWarning = '';
+    }
+
+    acceptParsed(parsed, state.audioData.fileName, '音频');
+
+    if (state.song) {
+      var elapsed = Math.round(performance.now() - started);
+      setStatus('音频分析完成：' + extraction.notes.length + ' 个音符 / ' +
+        extraction.stats.voiced + ' 帧有声 / ' + elapsed + ' ms', 'ok');
+    }
   }
 
   function mixdown(audioBuffer) {
@@ -317,6 +372,9 @@
     el.statFolded.textContent = formatNumber(song.stats.foldedNotes + song.stats.clampedNotes);
 
     var warnings = [];
+    if (state.audioWarning) {
+      warnings.push(state.audioWarning);
+    }
     if (song.stats.clampedNotes > 0) {
       warnings.push(song.stats.clampedNotes + ' 个音符超出 F#3–F#5 被钳制到边缘音');
     }
@@ -449,6 +507,17 @@
     input.addEventListener('change', function () {
       saveSettings(readSettings());
       if (state.parsed) rebuild();
+    });
+  });
+
+  [el.audioScale, el.audioSensitivity, el.audioEmphasis].forEach(function (input) {
+    input.addEventListener('change', function () {
+      saveSettings(readSettings());
+      if (state.audioData) {
+        analyseAudio();
+      } else if (state.parsed) {
+        rebuild();
+      }
     });
   });
 

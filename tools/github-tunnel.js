@@ -8,8 +8,12 @@ const LISTEN_PORT = Number(process.env.TUNNEL_PORT || 8877);
 const CONNECT_TIMEOUT_MS = 4000;
 
 // 这些主机优先使用已验证可用的边缘 IP：被污染的解析结果会把 POST 打到错误节点并直接断开
+// 若某个 IP 能建连但握手被卡住，用 TUNNEL_IP=其他IP 启动即可切换
+const PREFERRED_IP = process.env.TUNNEL_IP || '';
 const HOST_OVERRIDES = {
-  'github.com': ['20.205.243.166', '140.82.112.3', '140.82.113.3', '20.27.177.113'],
+  'github.com': (PREFERRED_IP ? [PREFERRED_IP] : []).concat([
+    '20.247.166.64', '20.27.177.113', '20.205.243.166', '140.82.112.3', '140.82.113.3', '4.237.22.38'
+  ]),
 };
 
 const resolver = new dns.Resolver();

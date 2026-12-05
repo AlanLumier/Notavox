@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-    在当前网络下推送分支到 origin。
+    推送分支到 origin，直连失败时自动改走本地隧道。
 
 .DESCRIPTION
-    系统 DNS 可能把 github.com 解析到不可达节点，直连会超时或连接被重置。
-    脚本先确保本地 CONNECT 隧道（tools/github-tunnel.js）在运行，再通过它推送。
+    正常网络下直连 github.com 最快；一旦 DNS 被污染或链路被重置，直连会超时/断流，
+    此时拉起 tools/github-tunnel.js，用 http.proxy 把流量导到可用边缘 IP 再推一次。
 
 .PARAMETER Branch
     要推送的分支，默认 main。
@@ -32,6 +32,7 @@ $tunnelScript = Join-Path $repoRoot 'tools\github-tunnel.js'
 
 function Test-TunnelPort {
     param([int]$Port)
+
     $client = [System.Net.Sockets.TcpClient]::new()
     try {
         $client.Connect('127.0.0.1', $Port)
@@ -45,25 +46,39 @@ function Test-TunnelPort {
     }
 }
 
+function Start-Tunnel {
+    param([int]$Port, [string]$NodePath)
+
+    $node = (Get-Command $NodePath -ErrorAction SilentlyContinue).Source
+    if (-not $node) {
+        throw "未找到 node（$NodePath）：请安装 Node.js 或通过 -NodePath 指定路径"
+    }
+
+    Start-Process -FilePath $node -ArgumentList $tunnelScript -WindowStyle Hidden
+
+    for ($i = 0; $i -lt 20 -and -not (Test-TunnelPort -Port $Port); $i++) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-TunnelPort -Port $Port)) {
+        throw "隧道未能在 127.0.0.1:$Port 启动"
+    }
+
+    Write-Host "已启动隧道 127.0.0.1:$Port"
+}
+
 Push-Location $repoRoot
 try {
+    Write-Host '尝试直连推送 …'
+    git push origin $Branch
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host '直连推送成功'
+        exit 0
+    }
+
+    Write-Host '直连失败，改用本地隧道重试 …'
     if (-not (Test-TunnelPort -Port $Port)) {
-        $node = (Get-Command $NodePath -ErrorAction SilentlyContinue).Source
-        if (-not $node) {
-            throw "未找到 node（$NodePath）：请安装 Node.js 或通过 -NodePath 指定路径"
-        }
-
-        Start-Process -FilePath $node -ArgumentList $tunnelScript -WindowStyle Hidden
-
-        for ($i = 0; $i -lt 20 -and -not (Test-TunnelPort -Port $Port); $i++) {
-            Start-Sleep -Milliseconds 250
-        }
-
-        if (-not (Test-TunnelPort -Port $Port)) {
-            throw "隧道未能在 127.0.0.1:$Port 启动"
-        }
-
-        Write-Host "已启动隧道 127.0.0.1:$Port"
+        Start-Tunnel -Port $Port -NodePath $NodePath
     }
 
     git -c "http.proxy=http://127.0.0.1:$Port" push origin $Branch

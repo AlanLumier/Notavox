@@ -64,7 +64,7 @@ check('app.js 用到的 id 都写在 index.html 里', () => {
 });
 
 check('脚本加载顺序满足依赖', () => {
-  const required = ['js/nbt.js', 'js/midi.js', 'js/audio.js', 'js/song.js', 'js/samples.js', 'js/layout.js', 'js/nbs.js', 'js/litematic.js', 'js/synth.js', 'js/render.js', 'js/app.js'];
+  const required = ['js/nbt.js', 'js/midi.js', 'js/audio.js', 'js/song.js', 'js/samples.js', 'js/layout.js', 'js/nbs.js', 'js/litematic.js', 'js/zip.js', 'js/structure.js', 'js/synth.js', 'js/render.js', 'js/app.js'];
   const positions = required.map((name) => scripts.indexOf(name));
   positions.forEach((position, index) => {
     if (position === -1) throw new Error('未加载 ' + required[index]);

@@ -8,7 +8,7 @@ const vm = require('vm');
 const zlib = require('zlib');
 
 const jsDir = path.join(__dirname, '..', 'js');
-['nbt.js', 'midi.js', 'audio.js', 'song.js', 'samples.js', 'layout.js', 'nbs.js', 'litematic.js'].forEach((file) => {
+['nbt.js', 'midi.js', 'audio.js', 'song.js', 'samples.js', 'layout.js', 'nbs.js', 'litematic.js', 'zip.js', 'structure.js'].forEach((file) => {
   vm.runInThisContext(fs.readFileSync(path.join(jsDir, file), 'utf8'), { filename: file });
 });
 
@@ -773,7 +773,90 @@ test('多声部折叠时总线不会串到折返粉', () => {
   assert(secondLayer.length > 0, '第二个声部没有音符');
   assertEqual(delays.get(secondLayer[0].x + ',' + secondLayer[0].z), 1, '第二个声部首个音应在 1 个中继器之后');
 });
-console.log('\n[15] gzip 压缩');
+console.log('\n[15] 结构数据包');
+function readZip(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const decoder = new TextDecoder();
+  const entries = {};
+  let pos = 0;
+
+  while (pos + 4 <= bytes.length) {
+    if (view.getUint32(pos, true) !== 0x04034b50) break;
+    const crc = view.getUint32(pos + 14, true);
+    const size = view.getUint32(pos + 22, true);
+    const nameLength = view.getUint16(pos + 26, true);
+    const extraLength = view.getUint16(pos + 28, true);
+    const name = decoder.decode(bytes.subarray(pos + 30, pos + 30 + nameLength));
+    const dataStart = pos + 30 + nameLength + extraLength;
+    entries[name] = { crc: crc, data: bytes.subarray(dataStart, dataStart + size) };
+    pos = dataStart + size;
+  }
+
+  return entries;
+}
+
+test('ZIP 写入器能被解出自洽的条目', () => {
+  const encoder = new TextEncoder();
+  const zip = Zip.create([
+    { name: 'pack.mcmeta', data: encoder.encode('{"pack":{}}') },
+    { name: 'data/x/a.txt', data: encoder.encode('hello') }
+  ]);
+
+  const entries = readZip(zip);
+  assertEqual(Object.keys(entries).length, 2, '条目数');
+  assertEqual(entries['data/x/a.txt'].data.length, 5, '内容长度');
+  assertEqual(TextDecoder ? new TextDecoder().decode(entries['data/x/a.txt'].data) : '', 'hello', '内容');
+  assertEqual(entries['pack.mcmeta'].crc, Zip.crc32(encoder.encode('{"pack":{}}')), 'CRC 一致');
+});
+
+test('结构 NBT 的尺寸、调色板与方块数正确', () => {
+  const tiny = buildEveryTickSong(6);
+  const layout = Layout.build(tiny, { fold: true, rowTicks: 4 });
+  const built = Structure.buildNbt(layout, { mcVersion: '1.21' });
+  const rootTag = readNbt(built.bytes);
+
+  assertEqual(rootTag.size.items[0], layout.size.x, 'size.x');
+  assertEqual(rootTag.size.items[1], layout.size.y, 'size.y');
+  assertEqual(rootTag.size.items[2], layout.size.z, 'size.z');
+  assertEqual(rootTag.palette.items.length, layout.palette.length, 'palette 长度');
+  assertEqual(rootTag.blocks.items.length, layout.blockCount, 'blocks 数量');
+  assertEqual(rootTag.DataVersion, 3953, '1.21 的 DataVersion');
+  assertEqual(rootTag.entities.items.length, 0, 'entities 应为空');
+});
+
+test('数据包目录随版本切换', () => {
+  const tiny = buildEveryTickSong(6);
+  const layout = Layout.build(tiny, { fold: true, rowTicks: 4 });
+  const nbt = zlib.gzipSync(Buffer.from(Structure.buildNbt(layout, { mcVersion: '1.20.1' }).bytes));
+
+  const legacy = readZip(Structure.buildDatapack(nbt, { mcVersion: '1.20.1', name: 'Demo Song' }).zip);
+  assert('data/notavox/functions/place_demo_song.mcfunction' in legacy, '1.20.1 应使用 functions 复数目录');
+  assert('data/notavox/structures/demo_song.nbt' in legacy, '1.20.1 应使用 structures');
+
+  const modern = readZip(Structure.buildDatapack(nbt, { mcVersion: '1.21', name: 'Demo Song' }).zip);
+  assert('data/notavox/function/place_demo_song.mcfunction' in modern, '1.21 应使用 function 单数目录');
+  assert('data/notavox/structure/demo_song.nbt' in modern, '1.21 应使用 structure');
+
+  const mcmeta = JSON.parse(new TextDecoder().decode(modern['pack.mcmeta'].data));
+  assertEqual(mcmeta.pack.pack_format, 34, '1.21 的 pack_format');
+});
+
+test('函数内容是 execute ... place structure', () => {
+  const tiny = buildEveryTickSong(4);
+  const layout = Layout.build(tiny, { fold: true, rowTicks: 4 });
+  const nbt = zlib.gzipSync(Buffer.from(Structure.buildNbt(layout, { mcVersion: '1.21' }).bytes));
+  const entries = readZip(Structure.buildDatapack(nbt, { mcVersion: '1.21', name: 'My Song' }).zip);
+  const command = new TextDecoder().decode(entries['data/notavox/function/place_my_song.mcfunction'].data);
+
+  assert(command.indexOf('place structure notavox:my_song') !== -1, '命令内容：' + command);
+  assert(command.indexOf('execute at @s') === 0, '应以 execute at @s 开头');
+});
+
+test('结构 ID 会被规范成合法命名空间', () => {
+  assertEqual(Structure.sanitizeId('My Song!! 2024'), 'my_song_2024', '大小写与符号');
+  assertEqual(Structure.sanitizeId(''), 'song', '空名回退');
+});
+console.log('\n[16] gzip 压缩');
 (async () => {
   const compressed = await Litematica.gzip(built.bytes);
   const restored = zlib.gunzipSync(Buffer.from(compressed));

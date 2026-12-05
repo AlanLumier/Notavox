@@ -68,6 +68,7 @@
     warnLine: document.getElementById('warnLine'),
     exportBtn: document.getElementById('exportBtn'),
     nbsExportBtn: document.getElementById('nbsExportBtn'),
+    datapackBtn: document.getElementById('datapackBtn'),
     statusLine: document.getElementById('statusLine')
   };
 
@@ -409,6 +410,7 @@
     el.playBtn.disabled = true;
     el.exportBtn.disabled = true;
     el.nbsExportBtn.disabled = true;
+    el.datapackBtn.disabled = true;
     setStatus(message || '生成失败', 'error');
   }
 
@@ -429,6 +431,7 @@
     el.playBtn.disabled = false;
     el.rebuildBtn.disabled = false;
     el.nbsExportBtn.disabled = false;
+    el.datapackBtn.disabled = false;
     el.progressRange.max = String(Math.max(1, state.song.ticks));
   }
 
@@ -911,6 +914,33 @@
     }
   }
 
+  function exportDatapack() {
+    if (!state.song || !state.layout) return;
+    var settings = readSettings();
+    setStatus('正在打包数据包 …');
+
+    var built;
+    try {
+      built = Structure.buildNbt(state.layout, { mcVersion: settings.mcVersion });
+    } catch (error) {
+      setStatus(error.message || '生成结构失败', 'error');
+      return;
+    }
+
+    Litematica.gzip(built.bytes).then(function (compressed) {
+      var pack = Structure.buildDatapack(compressed, {
+        mcVersion: settings.mcVersion,
+        name: settings.songName || state.fileName,
+        namespace: 'notavox'
+      });
+      var fileName = sanitizeFileName(settings.songName || state.fileName) + '-datapack.zip';
+      download(pack.zip, fileName);
+      setStatus('已导出 ' + fileName + '，游戏内执行 /function ' + pack.functionName, 'ok');
+    }).catch(function (error) {
+      setStatus(error.message || '压缩失败', 'error');
+    });
+  }
+
   // ---------- 音效包 ----------
 
   function loadSamples(files) {
@@ -969,6 +999,7 @@
   el.redoBtn.addEventListener('click', redo);
   el.exportBtn.addEventListener('click', exportLitematic);
   el.nbsExportBtn.addEventListener('click', exportNbs);
+  el.datapackBtn.addEventListener('click', exportDatapack);
 
   el.addLayerBtn.addEventListener('click', function () {
     if (!state.song) return;

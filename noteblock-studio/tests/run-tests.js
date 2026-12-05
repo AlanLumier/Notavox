@@ -550,7 +550,71 @@ test('写出字节以 0x00 0x00 开头且能被识别', () => {
   assertEqual(NBS.isNbs(written.bytes), true, '应被识别为 NBS');
 });
 
-console.log('\n[13] gzip 压缩');
+console.log('\n[13] 每音符独立音色');
+test('添加音符可指定音色，整层换色会覆盖全部音符', () => {
+  const editable = Song.fromMidi(parsed, { tickRate: 10 });
+  Song.addNote(editable, 0, 30, 5, 100, 'bell');
+  const note = editable.layers[0].notes.find((item) => item.tick === 30);
+  assertEqual(note.instrument, 'bell', '新音符音色');
+
+  Song.setLayerInstrument(editable, 0, 'chime');
+  assert(editable.layers[0].notes.every((item) => item.instrument === 'chime'), '整层换色应覆盖所有音符');
+});
+
+test('单音符换音色只影响自己', () => {
+  const editable = Song.fromMidi(parsed, { tickRate: 10 });
+  Song.addNote(editable, 0, 30, 5, 100, 'bell');
+  const index = editable.layers[0].notes.findIndex((item) => item.tick === 30);
+
+  Song.setNoteInstrument(editable, 0, index, 'pling');
+  assertEqual(editable.layers[0].notes[index].instrument, 'pling', '目标音符');
+  assertEqual(editable.layers[0].notes.filter((item) => item.instrument === 'pling').length, 1, '只改一个');
+});
+
+test('同一声部里不同音色的垫方块各自正确', () => {
+  const editable = Song.fromMidi(parsed, { tickRate: 10 });
+  editable.layers[0].notes = [];
+  Song.addNote(editable, 0, 0, 5, 100, 'bell');
+  Song.addNote(editable, 0, 1, 6, 100, 'flute');
+
+  const built = Layout.build(editable, {});
+  const blockNames = built.palette.map((state) => state.name);
+  assert(blockNames.includes('minecraft:gold_block'), '缺少金块（钟）');
+  assert(blockNames.includes('minecraft:clay'), '缺少黏土（长笛）');
+
+  const noteInstruments = built.palette
+    .filter((state) => state.name === 'minecraft:note_block')
+    .map((state) => state.props.instrument);
+  assert(noteInstruments.includes('bell'), '音符盒状态缺少 bell');
+  assert(noteInstruments.includes('flute'), '音符盒状态缺少 flute');
+});
+
+test('.nbs 往返保留每音符音色', () => {
+  const editable = Song.fromMidi(parsed, { tickRate: 10 });
+  editable.layers[0].notes = [];
+  Song.addNote(editable, 0, 0, 5, 100, 'bell');
+  Song.addNote(editable, 0, 1, 6, 100, 'flute');
+
+  const written = NBS.write(editable, { name: 'per-note' });
+  const back = NBS.toSong(NBS.parse(written.bytes), { maxLayers: 2 });
+  const instruments = back.layers[0].notes.map((note) => note.instrument);
+  assertEqual(instruments.join(','), 'bell,flute', '音色应原样读回');
+});
+
+test('撤销快照保留每音符音色', () => {
+  const editable = Song.fromMidi(parsed, { tickRate: 10 });
+  Song.addNote(editable, 0, 30, 5, 100, 'bit');
+  const snapshot = Song.cloneSnapshot(editable);
+  const index = editable.layers[0].notes.findIndex((item) => item.tick === 30);
+
+  Song.setNoteInstrument(editable, 0, index, 'harp');
+  Song.applySnapshot(editable, snapshot);
+
+  const restored = editable.layers[0].notes.find((item) => item.tick === 30);
+  assertEqual(restored.instrument, 'bit', '还原后的音色');
+});
+
+console.log('\n[14] gzip 压缩');
 (async () => {
   const compressed = await Litematica.gzip(built.bytes);
   const restored = zlib.gunzipSync(Buffer.from(compressed));

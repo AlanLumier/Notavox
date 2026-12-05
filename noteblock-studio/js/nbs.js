@@ -240,6 +240,13 @@
       byLayer[layerIndex].forEach(function (note) {
         if (note.instrument !== dominantId) stats.mixedInstruments += 1;
 
+        var mappedInstrument = NBS_INSTRUMENTS[note.instrument];
+        if (!mappedInstrument) {
+          // 自定义乐器（索引 >= 16）在当前音效体系里没有采样，退回本层主音色
+          mappedInstrument = instrument;
+          stats.customInstruments = (stats.customInstruments || 0) + 1;
+        }
+
         var ourTick = Math.round(note.tick * scale);
         var folded = foldKey(note.key + 21 + transpose); // NBS key 0 = A0 = MIDI 21
         if (folded.folded) stats.foldedNotes += 1;
@@ -252,7 +259,13 @@
         }
         used[dedupeKey] = true;
 
-        notes.push({ tick: ourTick, key: folded.key, velocity: note.velocity || 100 });
+        // 保留每个音符自己的音色，同一声部里可以钢琴与钟交替
+        notes.push({
+          tick: ourTick,
+          key: folded.key,
+          velocity: note.velocity || 100,
+          instrument: mappedInstrument
+        });
         stats.keptNotes += 1;
       });
 
@@ -356,7 +369,7 @@
       rows.forEach(function (row) {
         writer.short(row.layerIndex - previousLayer);
         previousLayer = row.layerIndex;
-        writer.byte(instrumentIndex(row.instrument));
+        writer.byte(instrumentIndex(row.note.instrument || row.instrument));
         writer.byte(Math.max(0, Math.min(87, row.note.key + KEY_OFFSET)));
         writer.byte(Math.max(0, Math.min(100, row.note.velocity || 100)));
         writer.byte(100);

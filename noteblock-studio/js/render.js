@@ -13,13 +13,21 @@
     var scrollX = 0;
     var playheadTick = null;
     var dpr = root.devicePixelRatio || 1;
-    var handlers = { add: null, move: null, delete: null };
+    var handlers = { add: null, move: null, delete: null, select: null };
     var drag = null;
+    var press = null;
+    var selected = null;
 
     function setHandlers(next) {
       handlers.add = next.add || null;
       handlers.move = next.move || null;
       handlers.delete = next.delete || null;
+      handlers.select = next.select || null;
+    }
+
+    function setSelected(layerIndex, note) {
+      selected = note ? { layerIndex: layerIndex, note: note } : null;
+      draw();
     }
 
     function cellAt(clientX, clientY) {
@@ -34,6 +42,7 @@
 
     canvas.addEventListener('mousedown', function (event) {
       if (event.button !== 0 || !song) return;
+      press = { x: event.clientX, y: event.clientY };
 
       var hit = hitTest(event.clientX, event.clientY);
       if (hit) {
@@ -68,11 +77,22 @@
       if (handlers.move) handlers.move(drag.layerIndex, index, cell.tick, cell.key);
     });
 
-    ['mouseup', 'mouseleave'].forEach(function (type) {
-      canvas.addEventListener(type, function () {
-        drag = null;
-        canvas.classList.remove('is-dragging');
-      });
+    canvas.addEventListener('mouseup', function (event) {
+      // 没有位移的按下算"选中"，让用户能改单个音符的音色
+      if (drag && press &&
+          Math.abs(event.clientX - press.x) < 3 && Math.abs(event.clientY - press.y) < 3 &&
+          handlers.select) {
+        handlers.select(drag.layerIndex, drag.note);
+      }
+      drag = null;
+      press = null;
+      canvas.classList.remove('is-dragging');
+    });
+
+    canvas.addEventListener('mouseleave', function () {
+      drag = null;
+      press = null;
+      canvas.classList.remove('is-dragging');
     });
 
     canvas.addEventListener('contextmenu', function (event) {
@@ -188,6 +208,17 @@
         }
       });
 
+      if (selected && selected.note) {
+        var selNote = selected.note;
+        var selX = selNote.tick * pxPerTick - scrollX;
+        var selY = rowY(selNote.key);
+        if (selX > -30 && selX < width + 30) {
+          ctx.strokeStyle = '#111827';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(selX - 1.5, selY + 1.5, noteWidth + 3, ROW_HEIGHT - 3);
+        }
+      }
+
       if (playheadTick !== null) {
         var headX = playheadTick * pxPerTick - scrollX;
         ctx.strokeStyle = '#b42318';
@@ -238,6 +269,7 @@
       scrollBy: scrollBy,
       setPlayhead: setPlayhead,
       setHandlers: setHandlers,
+      setSelected: setSelected,
       hitTest: hitTest,
       draw: draw,
       colors: COLORS

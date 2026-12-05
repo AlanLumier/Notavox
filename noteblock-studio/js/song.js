@@ -113,7 +113,7 @@
 
       var notes = Object.keys(used).map(function (dedupeKey) {
         var parts = dedupeKey.split(':');
-        return { tick: Number(parts[0]), key: Number(parts[1]), velocity: 100 };
+        return { tick: Number(parts[0]), key: Number(parts[1]), velocity: 100, instrument: instrumentId };
       }).sort(function (a, b) { return a.tick - b.tick || a.key - b.key; });
 
       return {
@@ -176,14 +176,27 @@
     }
   }
 
-  function addNote(song, layerIndex, tick, key, velocity) {
+  function addNote(song, layerIndex, tick, key, velocity, instrument) {
     var layer = song.layers[layerIndex];
     if (!layer || tick < 0 || key < 0 || key > 24) return false;
     if (hasNote(layer, tick, key)) return false;
 
-    layer.notes.push({ tick: tick, key: key, velocity: velocity || 100 });
+    layer.notes.push({
+      tick: tick,
+      key: key,
+      velocity: velocity || 100,
+      instrument: instrument || layer.instrument
+    });
     sortNotes(layer);
     growTicks(song, tick);
+    return true;
+  }
+
+  // 单音符换音色：NBS 里的常见用法，同一段里钢琴与钟交替
+  function setNoteInstrument(song, layerIndex, noteIndex, instrumentId) {
+    var layer = song.layers[layerIndex];
+    if (!layer || !layer.notes[noteIndex]) return false;
+    layer.notes[noteIndex].instrument = instrumentById(instrumentId).id;
     return true;
   }
 
@@ -238,6 +251,8 @@
     var instrument = instrumentById(instrumentId);
     layer.instrument = instrument.id;
     layer.instrumentBlock = instrument.block;
+    // 整层换音色：把这一层已有音符一并改掉，符合"这层就是这种声音"的直觉
+    layer.notes.forEach(function (note) { note.instrument = instrument.id; });
     return true;
   }
 
@@ -252,7 +267,7 @@
           instrumentBlock: layer.instrumentBlock,
           muted: Boolean(layer.muted),
           notes: layer.notes.map(function (note) {
-            return { tick: note.tick, key: note.key, velocity: note.velocity };
+            return { tick: note.tick, key: note.key, velocity: note.velocity, instrument: note.instrument };
           })
         };
       })
@@ -269,7 +284,7 @@
         instrumentBlock: layer.instrumentBlock,
         muted: Boolean(layer.muted),
         notes: layer.notes.map(function (note) {
-          return { tick: note.tick, key: note.key, velocity: note.velocity };
+          return { tick: note.tick, key: note.key, velocity: note.velocity, instrument: note.instrument };
         })
       };
     });
@@ -292,6 +307,7 @@
     addLayer: addLayer,
     removeLayer: removeLayer,
     setLayerInstrument: setLayerInstrument,
+    setNoteInstrument: setNoteInstrument,
     cloneSnapshot: cloneSnapshot,
     applySnapshot: applySnapshot
   };

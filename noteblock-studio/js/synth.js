@@ -155,7 +155,7 @@
           var note = layer.notes[cursor];
           var time = startTime + note.tick / song.tickRate;
           if (time > horizon) break;
-          if (time >= now - 0.05) scheduleNote(note, layer.instrument, time);
+          if (time >= now - 0.05) scheduleNote(note, note.instrument || layer.instrument, time);
           cursor += 1;
         }
         cursors[layerIndex] = cursor;

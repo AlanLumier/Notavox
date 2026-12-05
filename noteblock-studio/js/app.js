@@ -50,6 +50,7 @@
     playBtn: document.getElementById('playBtn'),
     stopBtn: document.getElementById('stopBtn'),
     loopToggle: document.getElementById('loopToggle'),
+    brushInstrument: document.getElementById('brushInstrument'),
     undoBtn: document.getElementById('undoBtn'),
     redoBtn: document.getElementById('redoBtn'),
     progressRange: document.getElementById('progressRange'),
@@ -81,6 +82,8 @@
     raf: null,
     pausedTick: 0,
     activeLayer: 0,
+    selected: null,
+    brushInstrument: 'harp',
     history: [],
     historyIndex: -1,
     lastHistoryScope: '',
@@ -408,9 +411,11 @@
   function refreshAll() {
     if (!state.song) return;
 
+    state.selected = null;
     renderLayers();
     refreshLayout();
     roll.setSong(state.song);
+    roll.setSelected(null);
     roll.setPlayhead(null);
     updateTransport();
     el.playBtn.disabled = false;
@@ -524,6 +529,12 @@
 
       row.addEventListener('click', function () {
         state.activeLayer = index;
+        state.selected = null;
+        roll.setSelected(null);
+        if (!state.selected) {
+          state.brushInstrument = layer.instrument;
+          el.brushInstrument.value = layer.instrument;
+        }
         renderLayers();
       });
 
@@ -615,6 +626,8 @@
     state.historyIndex -= 1;
     Song.applySnapshot(state.song, state.history[state.historyIndex]);
     state.activeLayer = Math.min(state.activeLayer, state.song.layers.length - 1);
+    state.selected = null;
+    roll.setSelected(null);
     renderLayers();
     refreshLayout();
     updateHistoryButtons();
@@ -626,6 +639,8 @@
     state.historyIndex += 1;
     Song.applySnapshot(state.song, state.history[state.historyIndex]);
     state.activeLayer = Math.min(state.activeLayer, state.song.layers.length - 1);
+    state.selected = null;
+    roll.setSelected(null);
     renderLayers();
     refreshLayout();
     updateHistoryButtons();
@@ -642,13 +657,13 @@
 
   // ---------- 编辑 ----------
 
-  function previewKey(key) {
+  function previewKey(key, instrument) {
     if (!state.player) {
       state.player = Synth.createPlayer();
       state.player.setSampleBank(state.sampleBank);
     }
     var layer = state.song.layers[state.activeLayer] || state.song.layers[0];
-    state.player.previewNote(key, layer ? layer.instrument : 'harp');
+    state.player.previewNote(key, instrument || state.brushInstrument || (layer ? layer.instrument : 'harp'));
   }
 
   function addNoteAt(tick, key) {
@@ -656,17 +671,58 @@
     var layer = state.song.layers[state.activeLayer];
     if (!layer) return;
 
+    var instrument = state.brushInstrument || layer.instrument;
     var added = false;
     commitEdit(function () {
-      added = Song.addNote(state.song, state.activeLayer, tick, key);
+      added = Song.addNote(state.song, state.activeLayer, tick, key, 100, instrument);
     }, 'add-' + state.activeLayer);
 
     if (added) {
-      previewKey(key);
-      setStatus('已在「' + layer.name + '」加上 ' + Song.noteName(key + Song.PITCH_MIN_MIDI), 'ok');
+      previewKey(key, instrument);
+      setStatus('已在「' + layer.name + '」加上 ' + Song.noteName(key + Song.PITCH_MIN_MIDI) +
+        '（' + Song.instrumentById(instrument).label + '）', 'ok');
     } else {
       setStatus('这个位置已经有音符了', 'error');
     }
+  }
+
+  function selectNote(layerIndex, note) {
+    if (!state.song || !note) return;
+    state.selected = { layerIndex: layerIndex, note: note };
+    roll.setSelected(layerIndex, note);
+
+    if (note.instrument) {
+      state.brushInstrument = note.instrument;
+      el.brushInstrument.value = note.instrument;
+    }
+
+    setStatus('已选中 ' + Song.noteName(note.key + Song.PITCH_MIN_MIDI) +
+      '（' + Song.instrumentById(state.brushInstrument).label + '），换「画笔」音色即可只改这个音符', 'ok');
+  }
+
+  function applyBrushInstrument(instrumentId) {
+    state.brushInstrument = instrumentId;
+
+    if (!state.selected || !state.song) return;
+
+    var layer = state.song.layers[state.selected.layerIndex];
+    var index = layer ? layer.notes.indexOf(state.selected.note) : -1;
+    if (index === -1) {
+      state.selected = null;
+      roll.setSelected(null);
+      return;
+    }
+
+    var note = state.selected.note;
+    commitEdit(function () {
+      Song.setNoteInstrument(state.song, state.selected.layerIndex, index, instrumentId);
+    }, 'note-instrument-' + state.selected.layerIndex + '-' + index);
+
+    roll.setSelected(state.selected.layerIndex, note);
+    previewKey(note.key, instrumentId);
+
+    var picked = Song.instrumentById(instrumentId);
+    setStatus('这个音符改用「' + picked.label + '」，下方垫 ' + picked.blockLabel + '（' + picked.block + '）', 'ok');
   }
 
   function moveNoteTo(layerIndex, noteIndex, tick, key) {
@@ -682,9 +738,16 @@
     if (!layer || !layer.notes[noteIndex]) return;
 
     var removed = layer.notes[noteIndex];
+    var wasSelected = state.selected && state.selected.note === removed;
     commitEdit(function () {
       Song.removeNote(state.song, layerIndex, noteIndex);
     }, 'delete-' + layerIndex + '-' + noteIndex);
+
+    if (wasSelected) {
+      state.selected = null;
+      roll.setSelected(null);
+    }
+
     setStatus('已删除 ' + Song.noteName(removed.key + Song.PITCH_MIN_MIDI), 'ok');
   }
 
@@ -953,7 +1016,19 @@
   roll.setHandlers({
     add: addNoteAt,
     move: moveNoteTo,
-    delete: deleteNoteAt
+    delete: deleteNoteAt,
+    select: selectNote
+  });
+
+  Song.INSTRUMENTS.forEach(function (instrument) {
+    var option = document.createElement('option');
+    option.value = instrument.id;
+    option.textContent = instrument.label;
+    el.brushInstrument.appendChild(option);
+  });
+  el.brushInstrument.value = state.brushInstrument;
+  el.brushInstrument.addEventListener('change', function () {
+    applyBrushInstrument(el.brushInstrument.value);
   });
 
   document.getElementById('roll').addEventListener('wheel', function (event) {

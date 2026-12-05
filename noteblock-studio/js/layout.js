@@ -87,8 +87,15 @@
 
         var note = noteTicks[tick];
         if (note) {
-          set(x + 1, 1, z, noteState(layer.instrument, note.key));
-          set(x + 1, 0, z, { name: layer.instrumentBlock, props: null });
+          // 音符自带音色时优先用它，垫方块随音色走
+          var instrumentId = note.instrument || layer.instrument;
+          var instrument = root.Song && root.Song.instrumentById
+            ? root.Song.instrumentById(instrumentId)
+            : null;
+          var blockName = instrument ? instrument.block : layer.instrumentBlock;
+
+          set(x + 1, 1, z, noteState(instrumentId, note.key));
+          set(x + 1, 0, z, { name: blockName, props: null });
         } else {
           // 空拍也必须有方块支撑链路的走势，用石台保持结构稳定
           set(x + 1, 0, z, STONE);

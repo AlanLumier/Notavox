@@ -27,3 +27,12 @@ tmp/
 .env.*.local
 .git-credentials
 *.tmp
+
+# 本地终端美化工具的字体包与二进制，避免把上百 MB 推上仓库
+tools/terminal-beautify/*.zip
+tools/terminal-beautify/*.exe
+tools/terminal-beautify/fonts/**
+
+# oh-my-posh 运行时缓存
+*.omp.cache
+omp.cache

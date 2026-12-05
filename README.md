@@ -8,6 +8,7 @@
 - `.githooks/`：约定式提交校验钩子
 - `.github/workflows/`：CI 校验（提交信息、密钥特征）
 - `tools/`：命令行辅助脚本
+- `noteblock-studio/`：MIDI 转音符盒 `.litematic` 的纯前端工具，打开其中的 `index.html` 即可使用
 - 工具/页面各自独立目录，内含 `index.html` 与 `README.md`（功能、打开方式、本地存储说明）
 
 ## 打开方式

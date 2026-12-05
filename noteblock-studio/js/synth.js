@@ -1,5 +1,4 @@
-// 试听：用 Web Audio 合成 16 种音色的近似版本，配合前瞻调度保证节奏稳定。
-// 目的不是还原采样，而是让用户在导出前就能判断"这首歌放进音符盒能不能听"。
+// 试听：优先用游戏真实采样，缺失时回退合成近似；支持定位播放、暂停、循环与单音预览。
 (function (root) {
   'use strict';
 
@@ -14,9 +13,7 @@
     var length = Math.floor(ctx.sampleRate * 0.4);
     var buffer = ctx.createBuffer(1, length, ctx.sampleRate);
     var channel = buffer.getChannelData(0);
-    for (var i = 0; i < length; i += 1) {
-      channel[i] = Math.random() * 2 - 1;
-    }
+    for (var i = 0; i < length; i += 1) channel[i] = Math.random() * 2 - 1;
     return buffer;
   }
 
@@ -31,10 +28,7 @@
     var voices = [];
     var onStop = null;
     var sampleBank = null;
-
-    function setSampleBank(bank) {
-      sampleBank = bank;
-    }
+    var loopEnabled = false;
 
     function ensureContext() {
       if (!ctx) {
@@ -44,23 +38,26 @@
       return ctx;
     }
 
+    function setSampleBank(bank) { sampleBank = bank; }
+    function setLoop(enabled) { loopEnabled = enabled; }
+
+    function scheduleSample(buffer, time, key) {
+      var source = ctx.createBufferSource();
+      source.buffer = buffer;
+      // 与游戏同一套换算：note 12 原速，每半音 ×2^(1/12)
+      source.playbackRate.value = root.SampleBank.playbackRateFor(key);
+      source.connect(ctx.destination);
+      source.start(time);
+      voices.push(source);
+    }
+
     function schedulePluck(time, frequency, instrument, duration) {
       var osc = ctx.createOscillator();
       var gain = ctx.createGain();
       var types = {
-        harp: 'triangle',
-        bass: 'sine',
-        bell: 'sine',
-        chime: 'sine',
-        flute: 'sine',
-        bit: 'square',
-        pling: 'triangle',
-        iron_xylophone: 'triangle',
-        xylophone: 'sine',
-        guitar: 'sawtooth',
-        banjo: 'sawtooth',
-        cow_bell: 'square',
-        didgeridoo: 'sawtooth'
+        harp: 'triangle', bass: 'sine', bell: 'sine', chime: 'sine', flute: 'sine',
+        bit: 'square', pling: 'triangle', iron_xylophone: 'triangle', xylophone: 'sine',
+        guitar: 'sawtooth', banjo: 'sawtooth', cow_bell: 'square', didgeridoo: 'sawtooth'
       };
 
       osc.type = types[instrument] || 'triangle';
@@ -75,7 +72,6 @@
       osc.start(time);
       osc.stop(time + Math.max(duration, decay) + 0.02);
       voices.push(osc);
-      return osc;
     }
 
     function scheduleNoise(time, filterType, filterFrequency, duration, peak) {
@@ -94,16 +90,6 @@
       source.connect(filter).connect(gain).connect(ctx.destination);
       source.start(time);
       source.stop(time + duration + 0.02);
-      voices.push(source);
-    }
-
-    function scheduleSample(buffer, time, key) {
-      var source = ctx.createBufferSource();
-      source.buffer = buffer;
-      // 与游戏同一套换算：note 12 原速，每半音 ×2^(1/12)
-      source.playbackRate.value = root.SampleBank.playbackRateFor(key);
-      source.connect(ctx.destination);
-      source.start(time);
       voices.push(source);
     }
 
@@ -143,12 +129,27 @@
       }
     }
 
+    function startAt(targetSong, fromTick) {
+      song = targetSong;
+      var startTick = Math.max(0, fromTick || 0);
+
+      cursors = song.layers.map(function (layer) {
+        var index = 0;
+        while (index < layer.notes.length && layer.notes[index].tick < startTick) index += 1;
+        return index;
+      });
+
+      startTime = ctx.currentTime + 0.08 - startTick / song.tickRate;
+      endTime = startTime + song.ticks / song.tickRate;
+    }
+
     function pump() {
       if (!song) return;
       var now = ctx.currentTime;
       var horizon = now + HORIZON_SEC;
 
       song.layers.forEach(function (layer, layerIndex) {
+        if (layer.muted) return;
         var cursor = cursors[layerIndex];
         while (cursor < layer.notes.length) {
           var note = layer.notes[cursor];
@@ -160,32 +161,52 @@
         cursors[layerIndex] = cursor;
       });
 
-      if (now > endTime + 0.5) stop();
-    }
-
-    function play(targetSong) {
-      ensureContext();
-      if (ctx.state === 'suspended') ctx.resume();
-      stop();
-
-      song = targetSong;
-      cursors = song.layers.map(function () { return 0; });
-      startTime = ctx.currentTime + 0.12;
-      endTime = startTime + song.ticks / song.tickRate;
-      timer = root.setInterval(pump, LOOKAHEAD_MS);
-      pump();
-    }
-
-    function stop() {
-      if (timer) {
-        root.clearInterval(timer);
-        timer = null;
+      if (now > endTime + 0.4) {
+        if (loopEnabled) {
+          clearVoices();
+          startAt(song, 0);
+        } else {
+          stop();
+        }
       }
+    }
+
+    function clearVoices() {
       voices.forEach(function (voice) {
         try { voice.stop(); } catch (error) { /* 已结束的声源忽略 */ }
       });
       voices = [];
+    }
+
+    function play(targetSong, options) {
+      ensureContext();
+      if (ctx.state === 'suspended') ctx.resume();
+
+      var opts = options || {};
+      loopEnabled = Boolean(opts.loop);
+      clearVoices();
+      if (timer) {
+        root.clearInterval(timer);
+        timer = null;
+      }
+
+      startAt(targetSong, opts.fromTick || 0);
+      timer = root.setInterval(pump, LOOKAHEAD_MS);
+      pump();
+    }
+
+    function pause() {
+      if (!song) return;
+      clearVoices();
+      if (timer) {
+        root.clearInterval(timer);
+        timer = null;
+      }
       song = null;
+    }
+
+    function stop() {
+      pause();
       if (onStop) onStop();
     }
 
@@ -194,16 +215,24 @@
       return Math.max(0, (ctx.currentTime - startTime) * song.tickRate);
     }
 
-    function isPlaying() {
-      return song !== null;
+    function isPlaying() { return song !== null; }
+
+    // 编辑时即时听到该音色，避免"改完再点播放"的来回
+    function previewNote(key, instrument) {
+      ensureContext();
+      if (ctx.state === 'suspended') ctx.resume();
+      scheduleNote({ key: key }, instrument, ctx.currentTime + 0.01);
     }
 
     return {
       play: play,
+      pause: pause,
       stop: stop,
       tick: tick,
       isPlaying: isPlaying,
+      previewNote: previewNote,
       setSampleBank: setSampleBank,
+      setLoop: setLoop,
       setOnStop: function (handler) { onStop = handler; }
     };
   }

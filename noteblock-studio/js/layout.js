@@ -19,7 +19,7 @@
 
   function build(song, options) {
     var opts = options || {};
-    var activeLayers = song.layers.filter(function (layer) { return layer.notes.length > 0; });
+    var activeLayers = song.layers.filter(function (layer) { return layer.notes.length > 0 && !layer.muted; });
     if (!activeLayers.length) throw new Error('没有可导出的音符');
 
     var ticks = song.ticks;

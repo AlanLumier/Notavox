@@ -13,6 +13,74 @@
     var scrollX = 0;
     var playheadTick = null;
     var dpr = root.devicePixelRatio || 1;
+    var handlers = { add: null, move: null, delete: null };
+    var drag = null;
+
+    function setHandlers(next) {
+      handlers.add = next.add || null;
+      handlers.move = next.move || null;
+      handlers.delete = next.delete || null;
+    }
+
+    function cellAt(clientX, clientY) {
+      var rect = canvas.getBoundingClientRect();
+      var x = clientX - rect.left + scrollX;
+      var y = clientY - rect.top;
+      var tick = Math.max(0, Math.round(x / pxPerTick));
+      var key = KEY_COUNT - 1 - Math.floor(y / ROW_HEIGHT);
+      if (key < 0 || key >= KEY_COUNT) return null;
+      return { tick: tick, key: key };
+    }
+
+    canvas.addEventListener('mousedown', function (event) {
+      if (event.button !== 0 || !song) return;
+
+      var hit = hitTest(event.clientX, event.clientY);
+      if (hit) {
+        drag = { layerIndex: hit.layerIndex, note: song.layers[hit.layerIndex].notes[hit.noteIndex] };
+        canvas.classList.add('is-dragging');
+        return;
+      }
+
+      var cell = cellAt(event.clientX, event.clientY);
+      if (cell && handlers.add) handlers.add(cell.tick, cell.key);
+    });
+
+    canvas.addEventListener('mousemove', function (event) {
+      if (!drag || !song) return;
+
+      var layer = song.layers[drag.layerIndex];
+      if (!layer) {
+        drag = null;
+        return;
+      }
+
+      var index = layer.notes.indexOf(drag.note);
+      if (index === -1) {
+        drag = null;
+        return;
+      }
+
+      var cell = cellAt(event.clientX, event.clientY);
+      if (!cell) return;
+      if (drag.note.tick === cell.tick && drag.note.key === cell.key) return;
+
+      if (handlers.move) handlers.move(drag.layerIndex, index, cell.tick, cell.key);
+    });
+
+    ['mouseup', 'mouseleave'].forEach(function (type) {
+      canvas.addEventListener(type, function () {
+        drag = null;
+        canvas.classList.remove('is-dragging');
+      });
+    });
+
+    canvas.addEventListener('contextmenu', function (event) {
+      event.preventDefault();
+      if (!song) return;
+      var hit = hitTest(event.clientX, event.clientY);
+      if (hit && handlers.delete) handlers.delete(hit.layerIndex, hit.noteIndex);
+    });
 
     function resize() {
       var rect = canvas.getBoundingClientRect();
@@ -169,6 +237,7 @@
       setZoom: setZoom,
       scrollBy: scrollBy,
       setPlayhead: setPlayhead,
+      setHandlers: setHandlers,
       hitTest: hitTest,
       draw: draw,
       colors: COLORS

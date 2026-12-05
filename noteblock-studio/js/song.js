@@ -120,6 +120,7 @@
         name: track.name || ('轨道 ' + (index + 1)),
         instrument: instrumentId,
         instrumentBlock: instrumentById(instrumentId).block,
+        muted: false,
         notes: notes
       };
     });
@@ -158,15 +159,140 @@
     return Math.max(-24, Math.min(24, offset));
   }
 
+  // --- 编辑操作：都是纯函数，便于测试，也给撤销栈提供确定性快照 ---
+
+  function sortNotes(layer) {
+    layer.notes.sort(function (a, b) { return a.tick - b.tick || a.key - b.key; });
+  }
+
+  function hasNote(layer, tick, key) {
+    return layer.notes.some(function (note) { return note.tick === tick && note.key === key; });
+  }
+
+  function growTicks(song, tick) {
+    if (tick + 1 > song.ticks) {
+      song.ticks = tick + 1;
+      song.durationSec = song.ticks / song.tickRate;
+    }
+  }
+
+  function addNote(song, layerIndex, tick, key, velocity) {
+    var layer = song.layers[layerIndex];
+    if (!layer || tick < 0 || key < 0 || key > 24) return false;
+    if (hasNote(layer, tick, key)) return false;
+
+    layer.notes.push({ tick: tick, key: key, velocity: velocity || 100 });
+    sortNotes(layer);
+    growTicks(song, tick);
+    return true;
+  }
+
+  function removeNote(song, layerIndex, noteIndex) {
+    var layer = song.layers[layerIndex];
+    if (!layer || !layer.notes[noteIndex]) return null;
+    var removed = layer.notes.splice(noteIndex, 1)[0];
+    return removed;
+  }
+
+  function moveNote(song, layerIndex, noteIndex, tick, key) {
+    var layer = song.layers[layerIndex];
+    if (!layer || !layer.notes[noteIndex]) return false;
+
+    var targetTick = Math.max(0, Math.round(tick));
+    var targetKey = Math.max(0, Math.min(24, Math.round(key)));
+    var note = layer.notes[noteIndex];
+
+    if (note.tick === targetTick && note.key === targetKey) return false;
+    if (hasNote(layer, targetTick, targetKey)) return false;
+
+    note.tick = targetTick;
+    note.key = targetKey;
+    sortNotes(layer);
+    growTicks(song, targetTick);
+    return true;
+  }
+
+  function addLayer(song, instrumentId) {
+    if (song.layers.length >= 6) return null;
+    var instrument = instrumentById(instrumentId || 'harp');
+    var layer = {
+      name: '声部 ' + (song.layers.length + 1),
+      instrument: instrument.id,
+      instrumentBlock: instrument.block,
+      muted: false,
+      notes: []
+    };
+    song.layers.push(layer);
+    return layer;
+  }
+
+  function removeLayer(song, index) {
+    if (song.layers.length <= 1) return false;
+    song.layers.splice(index, 1);
+    return true;
+  }
+
+  function setLayerInstrument(song, index, instrumentId) {
+    var layer = song.layers[index];
+    if (!layer) return false;
+    var instrument = instrumentById(instrumentId);
+    layer.instrument = instrument.id;
+    layer.instrumentBlock = instrument.block;
+    return true;
+  }
+
+  function cloneSnapshot(song) {
+    return {
+      ticks: song.ticks,
+      durationSec: song.durationSec,
+      layers: song.layers.map(function (layer) {
+        return {
+          name: layer.name,
+          instrument: layer.instrument,
+          instrumentBlock: layer.instrumentBlock,
+          muted: Boolean(layer.muted),
+          notes: layer.notes.map(function (note) {
+            return { tick: note.tick, key: note.key, velocity: note.velocity };
+          })
+        };
+      })
+    };
+  }
+
+  function applySnapshot(song, snapshot) {
+    song.ticks = snapshot.ticks;
+    song.durationSec = snapshot.durationSec;
+    song.layers = snapshot.layers.map(function (layer) {
+      return {
+        name: layer.name,
+        instrument: layer.instrument,
+        instrumentBlock: layer.instrumentBlock,
+        muted: Boolean(layer.muted),
+        notes: layer.notes.map(function (note) {
+          return { tick: note.tick, key: note.key, velocity: note.velocity };
+        })
+      };
+    });
+  }
+
   root.Song = {
     INSTRUMENTS: INSTRUMENTS,
     PITCH_MIN_MIDI: PITCH_MIN_MIDI,
     PITCH_MAX_MIDI: PITCH_MAX_MIDI,
+    MAX_LAYERS: 6,
     instrumentById: instrumentById,
     noteName: noteName,
     foldPitch: foldPitch,
     guessInstrument: guessInstrument,
     suggestTranspose: suggestTranspose,
-    fromMidi: fromMidi
+    fromMidi: fromMidi,
+    addNote: addNote,
+    removeNote: removeNote,
+    moveNote: moveNote,
+    addLayer: addLayer,
+    removeLayer: removeLayer,
+    setLayerInstrument: setLayerInstrument,
+    cloneSnapshot: cloneSnapshot,
+    applySnapshot: applySnapshot
   };
 })(globalThis);

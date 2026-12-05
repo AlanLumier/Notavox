@@ -383,7 +383,78 @@ test('播放速率与游戏音符盒换算一致', () => {
   assert(Math.abs(SampleBank.playbackRateFor(24) - 2) < 1e-9, 'note 24 应为双速');
 });
 
-console.log('\n[11] gzip 压缩');
+console.log('\n[11] 编辑操作');
+test('加音符、去重与扩展长度', () => {
+  const editable = Song.fromMidi(parsed, { tickRate: 10 });
+  const before = editable.ticks;
+
+  assertEqual(Song.addNote(editable, 0, 40, 5), true, '新位置应能添加');
+  assertEqual(Song.addNote(editable, 0, 40, 5), false, '同位置重复应被拒绝');
+  assertEqual(Song.moveNote(editable, 0, 0, 40, 5), false, '移动到已占位置应被拒绝');
+  assertEqual(editable.ticks, 41, 'tick 总量应扩展到 41');
+  assert(editable.ticks > before, '长度应增加');
+});
+
+test('移动音符会重新排序', () => {
+  const editable = Song.fromMidi(parsed, { tickRate: 10 });
+  Song.addNote(editable, 0, 20, 3);
+  const notes = editable.layers[0].notes;
+  const targetIndex = notes.findIndex((note) => note.tick === 20 && note.key === 3);
+  assert(targetIndex !== -1, '没找到刚加的音符');
+
+  Song.moveNote(editable, 0, targetIndex, 2, 3);
+  const ticks = editable.layers[0].notes.map((note) => note.tick);
+  assertEqual(ticks[0], 0, '第一个音仍在 0');
+  assert(ticks.every((tick, i) => i === 0 || tick >= ticks[i - 1]), '排序应保持升序');
+});
+
+test('增删声部与换音色', () => {
+  const editable = Song.fromMidi(parsed, { tickRate: 10 });
+  const layer = Song.addLayer(editable, 'bell');
+  assert(layer && layer.instrument === 'bell', '新增声部音色');
+  assertEqual(layer.instrumentBlock, 'minecraft:gold_block', '垫方块应随音色');
+
+  Song.setLayerInstrument(editable, editable.layers.length - 1, 'chime');
+  assertEqual(editable.layers[editable.layers.length - 1].instrumentBlock, 'minecraft:packed_ice', '换音色后垫方块');
+
+  const count = editable.layers.length;
+  assertEqual(Song.removeLayer(editable, count - 1), true, '删除声部');
+  assertEqual(editable.layers.length, count - 1, '声部数量');
+});
+
+test('撤销快照能完整还原', () => {
+  const editable = Song.fromMidi(parsed, { tickRate: 10 });
+  const snapshot = Song.cloneSnapshot(editable);
+
+  Song.addNote(editable, 0, 60, 10);
+  Song.addLayer(editable, 'flute');
+  assert(countNotesDiff(editable, snapshot) === true, '改动后应与快照不同');
+
+  Song.applySnapshot(editable, snapshot);
+  assertEqual(JSON.stringify(Song.cloneSnapshot(editable)), JSON.stringify(snapshot), '还原后应一致');
+});
+
+function countNotesDiff(song, snapshot) {
+  const total = song.layers.reduce((sum, layer) => sum + layer.notes.length, 0);
+  const original = snapshot.layers.reduce((sum, layer) => sum + layer.notes.length, 0);
+  return total !== original || song.layers.length !== snapshot.layers.length;
+}
+
+test('静音的声部不参与导出布局', () => {
+  const muted = Song.fromMidi(parsed, { tickRate: 10 });
+  const fullLayout = Layout.build(muted, {});
+  muted.layers.forEach((layer) => { layer.muted = true; });
+  let threw = false;
+  try {
+    Layout.build(muted, {});
+  } catch (error) {
+    threw = true;
+  }
+  assert(threw, '全部静音时应拒绝生成布局');
+  assert(fullLayout.layerCount >= 1, '未静音时应正常出布局');
+});
+
+console.log('\n[12] gzip 压缩');
 (async () => {
   const compressed = await Litematica.gzip(built.bytes);
   const restored = zlib.gunzipSync(Buffer.from(compressed));

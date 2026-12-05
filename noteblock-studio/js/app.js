@@ -1,8 +1,9 @@
-// 页面交互：MIDI / 音频 → 建曲 → 排版 → 试听 → 导出，全程在本地完成。
+// 页面交互：导入 → 编辑（增删拖拽、撤销重做、图层）→ 试听 → 导出，全程本地完成。
 (function () {
   'use strict';
 
   var SETTINGS_KEY = 'noteblock-studio.settings';
+  var HISTORY_LIMIT = 80;
   var DEFAULT_SETTINGS = {
     songName: '',
     songAuthor: '',
@@ -13,7 +14,8 @@
     trimSilence: true,
     scale: 'off',
     sensitivity: 'normal',
-    emphasis: 'melody'
+    emphasis: 'melody',
+    loop: false
   };
 
   var el = {
@@ -39,6 +41,7 @@
     rebuildBtn: document.getElementById('rebuildBtn'),
     layerCard: document.getElementById('layerCard'),
     layerList: document.getElementById('layerList'),
+    addLayerBtn: document.getElementById('addLayerBtn'),
     sampleFolderBtn: document.getElementById('sampleFolderBtn'),
     sampleFilesBtn: document.getElementById('sampleFilesBtn'),
     sampleFolderInput: document.getElementById('sampleFolderInput'),
@@ -46,6 +49,10 @@
     sampleStatus: document.getElementById('sampleStatus'),
     playBtn: document.getElementById('playBtn'),
     stopBtn: document.getElementById('stopBtn'),
+    loopToggle: document.getElementById('loopToggle'),
+    undoBtn: document.getElementById('undoBtn'),
+    redoBtn: document.getElementById('redoBtn'),
+    progressRange: document.getElementById('progressRange'),
     zoomRange: document.getElementById('zoomRange'),
     statSize: document.getElementById('statSize'),
     statBlocks: document.getElementById('statBlocks'),
@@ -69,7 +76,13 @@
     sampleBank: null,
     audioContext: null,
     player: null,
-    raf: null
+    raf: null,
+    pausedTick: 0,
+    activeLayer: 0,
+    history: [],
+    historyIndex: -1,
+    lastHistoryScope: '',
+    lastHistoryAt: 0
   };
 
   var roll = PianoRoll.create(document.getElementById('roll'));
@@ -82,6 +95,8 @@
   function formatNumber(value) {
     return Number(value).toLocaleString('zh-CN');
   }
+
+  // ---------- 设置 ----------
 
   function loadSettings() {
     try {
@@ -111,6 +126,7 @@
     el.audioScale.value = settings.scale || 'off';
     el.audioSensitivity.value = settings.sensitivity || 'normal';
     el.audioEmphasis.value = settings.emphasis || 'melody';
+    el.loopToggle.checked = Boolean(settings.loop);
   }
 
   function readSettings() {
@@ -124,7 +140,8 @@
       trimSilence: el.trimSilence.checked,
       scale: el.audioScale.value,
       sensitivity: el.audioSensitivity.value,
-      emphasis: el.audioEmphasis.value
+      emphasis: el.audioEmphasis.value,
+      loop: el.loopToggle.checked
     };
   }
 
@@ -134,6 +151,8 @@
     }
     return state.audioContext;
   }
+
+  // ---------- 导入 ----------
 
   function looksLikeMidi(bytes) {
     return bytes.length > 12 &&
@@ -236,7 +255,6 @@
       audioStats: extraction.stats
     };
 
-    // 音高过于集中通常意味着算法锁在了低音或鼓点上，先提示而不是让用户自己猜
     if (extraction.notes.length >= 12 && extraction.stats.pitches <= 3) {
       state.audioWarning = '只提取到 ' + extraction.stats.pitches +
         ' 个音高，可能锁在了低音/鼓点上：把音阶设为「大调」、灵敏度调到「严格」，或只截取旋律清楚的片段再试';
@@ -285,6 +303,8 @@
     el.metaTracks.textContent = String(parsed.tracks.filter(function (track) { return track.notes.length; }).length);
   }
 
+  // ---------- 建曲 ----------
+
   function rebuild() {
     if (!state.parsed) return;
 
@@ -302,21 +322,15 @@
 
       if (!song.layers.length) throw new Error('没有任何音符落在可导出的范围内');
 
-      var layout = Layout.build(song, {});
       state.song = song;
-      state.layout = layout;
+      state.activeLayer = 0;
+      state.pausedTick = 0;
+      state.history = [];
+      state.historyIndex = -1;
+      pushHistory('init');
 
-      renderLayers();
-      updateStats(song, layout);
-      roll.setSong(song);
-      roll.setPlayhead(null);
-
-      el.playBtn.disabled = false;
-      el.stopBtn.disabled = true;
-      el.exportBtn.disabled = false;
-      el.rebuildBtn.disabled = false;
-
-      setStatus('已生成 ' + layout.layerCount + ' 声部 / ' + formatNumber(layout.blockCount) + ' 个方块', 'ok');
+      refreshAll();
+      setStatus('已生成 ' + song.layers.length + ' 声部 / ' + formatNumber(countNotes(song)) + ' 个音符', 'ok');
     } catch (error) {
       state.song = null;
       state.layout = null;
@@ -326,25 +340,62 @@
     }
   }
 
+  function countNotes(song) {
+    return song.layers.reduce(function (sum, layer) { return sum + layer.notes.length; }, 0);
+  }
+
+  function refreshAll() {
+    if (!state.song) return;
+
+    renderLayers();
+    refreshLayout();
+    roll.setSong(state.song);
+    roll.setPlayhead(null);
+    updateTransport();
+    el.playBtn.disabled = false;
+    el.rebuildBtn.disabled = false;
+    el.progressRange.max = String(Math.max(1, state.song.ticks));
+  }
+
+  function refreshLayout() {
+    if (!state.song) return;
+    try {
+      state.layout = Layout.build(state.song, {});
+      el.exportBtn.disabled = false;
+    } catch (error) {
+      state.layout = null;
+      el.exportBtn.disabled = true;
+    }
+    updateStats(state.song, state.layout);
+    el.progressRange.max = String(Math.max(1, state.song.ticks));
+    roll.draw();
+  }
+
+  // ---------- 图层 ----------
+
   function renderLayers() {
     var song = state.song;
     el.layerCard.hidden = false;
     el.layerList.textContent = '';
+    el.addLayerBtn.disabled = song.layers.length >= Song.MAX_LAYERS;
 
     song.layers.forEach(function (layer, index) {
       var row = document.createElement('div');
-      row.className = 'layer-row';
+      row.className = 'layer-row' + (index === state.activeLayer ? ' is-active' : '');
+
+      var main = document.createElement('div');
+      main.className = 'layer-main';
 
       var swatch = document.createElement('span');
       swatch.className = 'layer-swatch';
       swatch.style.background = roll.colors[index % roll.colors.length];
-      row.appendChild(swatch);
+      main.appendChild(swatch);
 
       var name = document.createElement('span');
       name.className = 'layer-name';
       name.textContent = layer.name;
       name.title = layer.name + ' · ' + layer.notes.length + ' 个音符';
-      row.appendChild(name);
+      main.appendChild(name);
 
       var select = document.createElement('select');
       Song.INSTRUMENTS.forEach(function (instrument) {
@@ -355,22 +406,64 @@
         select.appendChild(option);
       });
       select.addEventListener('change', function () {
-        layer.instrument = select.value;
+        commitEdit(function () {
+          Song.setLayerInstrument(song, index, select.value);
+        }, 'instrument-' + index);
+        renderLayers();
         var picked = Song.instrumentById(select.value);
-        layer.instrumentBlock = picked.block;
-        state.layout = Layout.build(song, {});
-        updateStats(song, state.layout);
-        renderBlockChip(chip, picked);
-        roll.draw();
-        setStatus('音色切换为「' + picked.label + '」，垫方块改为 ' + picked.blockLabel + '（' + picked.block + '）', 'ok');
+        setStatus('「' + layer.name + '」切换为 ' + picked.label + '，垫方块 ' + picked.blockLabel + '（' + picked.block + '）', 'ok');
       });
-      row.appendChild(select);
+      main.appendChild(select);
+
+      row.appendChild(main);
+
+      var sub = document.createElement('div');
+      sub.className = 'layer-sub';
 
       var chip = document.createElement('span');
       chip.className = 'block-chip';
       renderBlockChip(chip, Song.instrumentById(layer.instrument));
+      sub.appendChild(chip);
 
-      name.after(chip);
+      var mute = document.createElement('button');
+      mute.type = 'button';
+      mute.className = 'icon-btn' + (layer.muted ? ' is-on' : '');
+      mute.title = layer.muted ? '取消静音' : '静音这个声部';
+      mute.setAttribute('aria-label', layer.muted ? '取消静音' : '静音');
+      mute.innerHTML = layer.muted
+        ? '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M17 9l4 6m0-6l-4 6"/></svg>'
+        : '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a5 5 0 0 1 0 7"/></svg>';
+      mute.addEventListener('click', function (event) {
+        event.stopPropagation();
+        layer.muted = !layer.muted;
+        renderLayers();
+        refreshLayout();
+        setStatus(layer.muted ? '「' + layer.name + '」已静音（导出同样跳过）' : '「' + layer.name + '」已恢复', 'ok');
+      });
+      sub.appendChild(mute);
+
+      var remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'icon-btn';
+      remove.title = '删除这个声部';
+      remove.setAttribute('aria-label', '删除声部');
+      remove.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+      remove.disabled = song.layers.length <= 1;
+      remove.addEventListener('click', function (event) {
+        event.stopPropagation();
+        commitEdit(function () { Song.removeLayer(state.song, index); }, 'remove-layer-' + index);
+        state.activeLayer = Math.min(state.activeLayer, state.song.layers.length - 1);
+        renderLayers();
+        setStatus('已删除「' + layer.name + '」', 'ok');
+      });
+      sub.appendChild(remove);
+
+      row.appendChild(sub);
+
+      row.addEventListener('click', function () {
+        state.activeLayer = index;
+        renderLayers();
+      });
 
       el.layerList.appendChild(row);
     });
@@ -389,7 +482,21 @@
     chip.title = '垫方块：' + instrument.block + '（' + instrument.blockLabel + '）';
   }
 
+  // ---------- 统计 ----------
+
   function updateStats(song, layout) {
+    if (!layout) {
+      el.statSize.textContent = '—';
+      el.statBlocks.textContent = '—';
+      el.statLayers.textContent = '0';
+      el.statDuration.textContent = song ? song.durationSec.toFixed(1) + 's' : '—';
+      el.statPalette.textContent = '—';
+      el.statFolded.textContent = '—';
+      el.warnLine.hidden = false;
+      el.warnLine.textContent = '所有声部都被静音或没有音符，导出已禁用';
+      return;
+    }
+
     var size = layout.size;
     el.statSize.textContent = size.x + ' × ' + size.y + ' × ' + size.z;
     el.statBlocks.textContent = formatNumber(layout.blockCount);
@@ -399,9 +506,7 @@
     el.statFolded.textContent = formatNumber(song.stats.foldedNotes + song.stats.clampedNotes);
 
     var warnings = [];
-    if (state.audioWarning) {
-      warnings.push(state.audioWarning);
-    }
+    if (state.audioWarning) warnings.push(state.audioWarning);
     if (song.stats.clampedNotes > 0) {
       warnings.push(song.stats.clampedNotes + ' 个音符超出 F#3–F#5 被钳制到边缘音');
     }
@@ -415,27 +520,161 @@
     el.warnLine.textContent = warnings.join('；');
   }
 
-  function startPlayback() {
+  // ---------- 撤销 / 重做 ----------
+
+  function pushHistory(key) {
     if (!state.song) return;
+    var now = Date.now();
+    var scope = (key || '').split('-')[0];
+
+    // 拖动会连续触发移动，同一类操作在 600ms 内只留一个快照，撤销才不会一格一格退
+    if (scope && scope === state.lastHistoryScope && now - state.lastHistoryAt < 600) {
+      state.lastHistoryAt = now;
+      return;
+    }
+
+    state.lastHistoryScope = scope;
+    state.lastHistoryAt = now;
+
+    state.history = state.history.slice(0, state.historyIndex + 1);
+    state.history.push(Song.cloneSnapshot(state.song));
+    if (state.history.length > HISTORY_LIMIT) state.history.shift();
+    state.historyIndex = state.history.length - 1;
+    updateHistoryButtons();
+  }
+
+  function updateHistoryButtons() {
+    el.undoBtn.disabled = state.historyIndex <= 0;
+    el.redoBtn.disabled = state.historyIndex >= state.history.length - 1;
+  }
+
+  function undo() {
+    if (state.historyIndex <= 0) return;
+    state.historyIndex -= 1;
+    Song.applySnapshot(state.song, state.history[state.historyIndex]);
+    state.activeLayer = Math.min(state.activeLayer, state.song.layers.length - 1);
+    renderLayers();
+    refreshLayout();
+    updateHistoryButtons();
+    setStatus('已撤销', 'ok');
+  }
+
+  function redo() {
+    if (state.historyIndex >= state.history.length - 1) return;
+    state.historyIndex += 1;
+    Song.applySnapshot(state.song, state.history[state.historyIndex]);
+    state.activeLayer = Math.min(state.activeLayer, state.song.layers.length - 1);
+    renderLayers();
+    refreshLayout();
+    updateHistoryButtons();
+    setStatus('已重做', 'ok');
+  }
+
+  function commitEdit(mutator, historyKey) {
+    if (!state.song) return;
+    pushHistory(historyKey);
+    mutator();
+    refreshLayout();
+    roll.setSong(state.song);
+  }
+
+  // ---------- 编辑 ----------
+
+  function previewKey(key) {
+    if (!state.player) {
+      state.player = Synth.createPlayer();
+      state.player.setSampleBank(state.sampleBank);
+    }
+    var layer = state.song.layers[state.activeLayer] || state.song.layers[0];
+    state.player.previewNote(key, layer ? layer.instrument : 'harp');
+  }
+
+  function addNoteAt(tick, key) {
+    if (!state.song) return;
+    var layer = state.song.layers[state.activeLayer];
+    if (!layer) return;
+
+    var added = false;
+    commitEdit(function () {
+      added = Song.addNote(state.song, state.activeLayer, tick, key);
+    }, 'add-' + state.activeLayer);
+
+    if (added) {
+      previewKey(key);
+      setStatus('已在「' + layer.name + '」加上 ' + Song.noteName(key + Song.PITCH_MIN_MIDI), 'ok');
+    } else {
+      setStatus('这个位置已经有音符了', 'error');
+    }
+  }
+
+  function moveNoteTo(layerIndex, noteIndex, tick, key) {
+    if (!state.song) return;
+    commitEdit(function () {
+      Song.moveNote(state.song, layerIndex, noteIndex, tick, key);
+    }, 'move-' + layerIndex + '-' + tick + '-' + key);
+  }
+
+  function deleteNoteAt(layerIndex, noteIndex) {
+    if (!state.song) return;
+    var layer = state.song.layers[layerIndex];
+    if (!layer || !layer.notes[noteIndex]) return;
+
+    var removed = layer.notes[noteIndex];
+    commitEdit(function () {
+      Song.removeNote(state.song, layerIndex, noteIndex);
+    }, 'delete-' + layerIndex + '-' + noteIndex);
+    setStatus('已删除 ' + Song.noteName(removed.key + Song.PITCH_MIN_MIDI), 'ok');
+  }
+
+  // ---------- 播放 ----------
+
+  function ensurePlayer() {
     if (!state.player) {
       state.player = Synth.createPlayer();
       state.player.setSampleBank(state.sampleBank);
       state.player.setOnStop(function () {
-        el.stopBtn.disabled = true;
-        el.playBtn.disabled = false;
         cancelAnimationFrame(state.raf);
         state.raf = null;
         roll.setPlayhead(null);
+        updateTransport();
       });
     }
+    return state.player;
+  }
 
-    state.player.play(state.song);
-    el.playBtn.disabled = true;
-    el.stopBtn.disabled = false;
+  function updateTransport() {
+    var playing = state.player ? state.player.isPlaying() : false;
+    el.playBtn.setAttribute('aria-pressed', playing ? 'true' : 'false');
+    el.playBtn.innerHTML = playing
+      ? '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg>暂停'
+      : '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7V5z"/></svg>试听';
+    el.playBtn.disabled = !state.song;
+    el.stopBtn.disabled = !state.song;
+  }
+
+  function togglePlayback() {
+    if (!state.song) return;
+    var player = ensurePlayer();
+
+    if (player.isPlaying()) {
+      state.pausedTick = Math.min(state.song.ticks, Math.round(player.tick()));
+      player.pause();
+      cancelAnimationFrame(state.raf);
+      state.raf = null;
+      roll.setPlayhead(state.pausedTick);
+      updateTransport();
+      return;
+    }
+
+    var fromTick = state.pausedTick >= state.song.ticks ? 0 : state.pausedTick;
+    player.play(state.song, { fromTick: fromTick, loop: el.loopToggle.checked });
+    updateTransport();
 
     var loop = function () {
-      if (!state.player.isPlaying()) return;
-      roll.setPlayhead(state.player.tick());
+      if (!player.isPlaying()) return;
+      var tick = Math.min(state.song.ticks, player.tick());
+      roll.setPlayhead(tick);
+      el.progressRange.value = String(Math.round(tick));
       state.raf = requestAnimationFrame(loop);
     };
     state.raf = requestAnimationFrame(loop);
@@ -443,7 +682,24 @@
 
   function stopPlayback() {
     if (state.player) state.player.stop();
+    state.pausedTick = 0;
+    el.progressRange.value = '0';
+    roll.setPlayhead(null);
+    updateTransport();
   }
+
+  function seekTo(tick) {
+    if (!state.song) return;
+    var target = Math.max(0, Math.min(state.song.ticks - 1, Math.round(tick)));
+    state.pausedTick = target;
+    roll.setPlayhead(target);
+
+    if (state.player && state.player.isPlaying()) {
+      state.player.play(state.song, { fromTick: target, loop: el.loopToggle.checked });
+    }
+  }
+
+  // ---------- 导出 ----------
 
   function autoTune() {
     if (!state.parsed) return;
@@ -456,28 +712,6 @@
 
   function sanitizeFileName(name) {
     return (name || '乐曲').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
-  }
-
-  function loadSamples(files) {
-    if (!files || !files.length) return;
-    setStatus('正在加载音效包 …');
-
-    SampleBank.load(getAudioContext(), files).then(function (result) {
-      state.sampleBank = result.bank;
-      if (state.player) state.player.setSampleBank(result.bank);
-
-      if (result.loaded.length) {
-        var text = '已加载 ' + result.loaded.length + '/16 种音色（试听与游戏一致）';
-        if (result.missing.length) text += ' · 缺失：' + result.missing.join('、');
-        el.sampleStatus.textContent = text;
-        setStatus('音效包已加载：' + result.loaded.length + ' 种音色', 'ok');
-      } else {
-        el.sampleStatus.textContent = '未识别到音符盒采样，请选择 note_block 文件夹';
-        setStatus('没有识别到 harp.ogg 等采样文件', 'error');
-      }
-    }).catch(function (error) {
-      setStatus('音效包加载失败：' + (error.message || '未知错误'), 'error');
-    });
   }
 
   function download(bytes, fileName) {
@@ -518,7 +752,32 @@
     });
   }
 
-  // 事件绑定
+  // ---------- 音效包 ----------
+
+  function loadSamples(files) {
+    if (!files || !files.length) return;
+    setStatus('正在加载音效包 …');
+
+    SampleBank.load(getAudioContext(), files).then(function (result) {
+      state.sampleBank = result.bank;
+      if (state.player) state.player.setSampleBank(result.bank);
+
+      if (result.loaded.length) {
+        var text = '已加载 ' + result.loaded.length + '/16 种音色（试听与游戏一致）';
+        if (result.missing.length) text += ' · 缺失：' + result.missing.join('、');
+        el.sampleStatus.textContent = text;
+        setStatus('音效包已加载：' + result.loaded.length + ' 种音色', 'ok');
+      } else {
+        el.sampleStatus.textContent = '未识别到音符盒采样，请选择 note_block 文件夹';
+        setStatus('没有识别到 harp.ogg 等采样文件', 'error');
+      }
+    }).catch(function (error) {
+      setStatus('音效包加载失败：' + (error.message || '未知错误'), 'error');
+    });
+  }
+
+  // ---------- 事件绑定 ----------
+
   el.fileInput.addEventListener('change', function () {
     readFile(el.fileInput.files && el.fileInput.files[0]);
     el.fileInput.value = '';
@@ -545,9 +804,24 @@
 
   el.rebuildBtn.addEventListener('click', rebuild);
   el.autoTuneBtn.addEventListener('click', autoTune);
-  el.playBtn.addEventListener('click', startPlayback);
+  el.playBtn.addEventListener('click', togglePlayback);
   el.stopBtn.addEventListener('click', stopPlayback);
+  el.undoBtn.addEventListener('click', undo);
+  el.redoBtn.addEventListener('click', redo);
   el.exportBtn.addEventListener('click', exportLitematic);
+
+  el.addLayerBtn.addEventListener('click', function () {
+    if (!state.song) return;
+    var layer = null;
+    commitEdit(function () { layer = Song.addLayer(state.song, 'harp'); }, 'add-layer');
+    if (!layer) {
+      setStatus('最多 6 个声部', 'error');
+      return;
+    }
+    state.activeLayer = state.song.layers.length - 1;
+    renderLayers();
+    setStatus('已添加「' + layer.name + '」，在卷帘空白处点击即可加音符', 'ok');
+  });
 
   el.sampleFolderBtn.addEventListener('click', function () { el.sampleFolderInput.click(); });
   el.sampleFilesBtn.addEventListener('click', function () { el.sampleFilesInput.click(); });
@@ -558,6 +832,15 @@
   el.sampleFilesInput.addEventListener('change', function () {
     loadSamples(el.sampleFilesInput.files);
     el.sampleFilesInput.value = '';
+  });
+
+  el.loopToggle.addEventListener('change', function () {
+    saveSettings(readSettings());
+    if (state.player) state.player.setLoop(el.loopToggle.checked);
+  });
+
+  el.progressRange.addEventListener('input', function () {
+    seekTo(Number(el.progressRange.value));
   });
 
   el.zoomRange.addEventListener('input', function () {
@@ -586,30 +869,38 @@
     input.addEventListener('change', function () { saveSettings(readSettings()); });
   });
 
-  document.getElementById('roll').addEventListener('click', function (event) {
-    var hit = roll.hitTest(event.clientX, event.clientY);
-    if (!hit || !state.song) return;
-
-    var layer = state.song.layers[hit.layerIndex];
-    var removed = layer.notes[hit.noteIndex];
-    layer.notes.splice(hit.noteIndex, 1);
-
-    if (!state.song.layers.some(function (item) { return item.notes.length; })) {
-      setStatus('所有音符都被删掉了，重新生成即可恢复', 'error');
-      roll.setSong(state.song);
-      return;
-    }
-
-    state.layout = Layout.build(state.song, {});
-    updateStats(state.song, state.layout);
-    roll.setSong(state.song);
-    setStatus('已删除 ' + Song.noteName(removed.key + Song.PITCH_MIN_MIDI) + ' 这个音符', 'ok');
+  roll.setHandlers({
+    add: addNoteAt,
+    move: moveNoteTo,
+    delete: deleteNoteAt
   });
 
   document.getElementById('roll').addEventListener('wheel', function (event) {
     event.preventDefault();
     roll.scrollBy(event.deltaX || event.deltaY);
   }, { passive: false });
+
+  document.addEventListener('keydown', function (event) {
+    var target = event.target;
+    var tag = target ? target.tagName : '';
+    var typing = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON';
+    if (typing) return;
+
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+      event.preventDefault();
+      if (event.shiftKey) redo(); else undo();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') {
+      event.preventDefault();
+      redo();
+      return;
+    }
+    if (event.code === 'Space') {
+      event.preventDefault();
+      togglePlayback();
+    }
+  });
 
   window.addEventListener('resize', function () { roll.resize(); });
 
@@ -619,5 +910,7 @@
 
   applySettings(loadSettings());
   roll.resize();
+  updateTransport();
+  updateHistoryButtons();
   setStatus('等待导入文件');
 })();

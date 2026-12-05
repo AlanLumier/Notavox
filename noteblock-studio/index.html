@@ -162,6 +162,12 @@
         声部与垫方块
       </h2>
       <div class="layer-list" id="layerList"></div>
+      <button class="button button-secondary" id="addLayerBtn" disabled>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+        添加声部
+      </button>
     </section>
 
     <section class="card">
@@ -207,6 +213,16 @@
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1" /></svg>
             停止
           </button>
+          <button class="icon-btn" id="undoBtn" title="撤销 Ctrl+Z" aria-label="撤销">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7L4 12l5 5" /><path d="M4 12h9a5 5 0 0 1 0 10h-2" /></svg>
+          </button>
+          <button class="icon-btn" id="redoBtn" title="重做 Ctrl+Shift+Z" aria-label="重做">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 7l5 5-5 5" /><path d="M20 12h-9a5 5 0 0 0 0 10h2" /></svg>
+          </button>
+          <label class="check-row check-row-inline">
+            <input type="checkbox" id="loopToggle">
+            <span>循环</span>
+          </label>
         </div>
         <label class="zoom-control">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -218,6 +234,10 @@
       </div>
       <div class="roll-wrap">
         <canvas id="roll"></canvas>
+      </div>
+      <div class="progress-row">
+        <input type="range" id="progressRange" min="0" max="100" value="0" step="1">
+        <span class="roll-hint">左键空白加音符 · 拖动音符移动 · 右键删除</span>
       </div>
     </div>
 

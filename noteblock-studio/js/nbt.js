@@ -157,7 +157,6 @@
   }
 
   root.NBT = {
-    TYPE: TYPE,
     write: write,
     byte: function (v) { return { t: 'byte', v: v }; },
     short: function (v) { return { t: 'short', v: v }; },

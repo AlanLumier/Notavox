@@ -550,6 +550,24 @@ test('写出字节以 0x00 0x00 开头且能被识别', () => {
   assertEqual(NBS.isNbs(written.bytes), true, '应被识别为 NBS');
 });
 
+test('摘要统计给出对比所需字段', () => {
+  const summary = NBS.summarize(NBS.parse(buildNbsFixture()));
+  assertEqual(summary.version, 5, '版本');
+  assertEqual(summary.notes, 1, '音符数');
+  assertEqual(summary.layerCount, 1, '图层数');
+  assertEqual(summary.instruments.bell, 1, '音色统计');
+  assert(Math.abs(summary.seconds - 4 / 12.25) < 0.01, '秒数换算');
+});
+
+test('自己写出的工程摘要与原始歌曲一致', () => {
+  const source = Song.fromMidi(parsed, { tickRate: 10 });
+  const written = NBS.write(source, { name: '摘要测试' });
+  const summary = NBS.summarize(NBS.parse(written.bytes));
+
+  assertEqual(summary.notes, written.noteCount, '音符数');
+  assertEqual(summary.layerCount, source.layers.length, '图层数');
+  assertEqual(summary.tempo, 10, 'tempo 应固定 10');
+});
 console.log('\n[13] 每音符独立音色');
 test('添加音符可指定音色，整层换色会覆盖全部音符', () => {
   const editable = Song.fromMidi(parsed, { tickRate: 10 });

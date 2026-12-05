@@ -307,6 +307,35 @@
     };
   }
 
+  // 统计摘要：给对比工具与测试用，避免两处各写一份统计逻辑
+  function summarize(parsed) {
+    var instruments = {};
+    var minTick = Infinity;
+    var maxTick = -1;
+    var layers = {};
+
+    parsed.notes.forEach(function (note) {
+      var id = NBS_INSTRUMENTS[note.instrument] || ('custom:' + note.instrument);
+      instruments[id] = (instruments[id] || 0) + 1;
+      layers[note.layer] = true;
+      if (note.tick < minTick) minTick = note.tick;
+      if (note.tick > maxTick) maxTick = note.tick;
+    });
+
+    return {
+      version: parsed.meta.version,
+      name: parsed.meta.name,
+      author: parsed.meta.author,
+      tempo: parsed.meta.tempo,
+      declaredTicks: parsed.meta.lengthTicks,
+      notes: parsed.notes.length,
+      layerCount: Object.keys(layers).length,
+      minTick: parsed.notes.length ? minTick : 0,
+      maxTick: maxTick,
+      seconds: parsed.notes.length ? (maxTick + 1) / parsed.meta.tempo : 0,
+      instruments: instruments
+    };
+  }
   function instrumentIndex(instrumentId) {
     var index = NBS_INSTRUMENTS.indexOf(instrumentId);
     return index === -1 ? 0 : index;
@@ -399,6 +428,7 @@
     isNbs: isNbs,
     parse: parse,
     toSong: toSong,
+    summarize: summarize,
     write: write,
     instrumentIndex: instrumentIndex
   };

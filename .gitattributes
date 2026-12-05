@@ -1,0 +1,10 @@
+# 统一按文本内容判定，换行规则由下面的显式规则决定
+* text=auto
+
+# 钩子与 shell 脚本必须是 LF：带 CRLF 时 sh 会把 ^M 当作解释器路径的一部分而拒绝执行
+*.sh        text eol=lf
+.githooks/* text eol=lf
+
+# Windows 批处理必须是 CRLF，否则部分场景下解析异常
+*.bat text eol=crlf
+*.cmd text eol=crlf

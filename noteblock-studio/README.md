@@ -94,8 +94,9 @@
 ## 测试
 
 ```bash
-node tests/run-tests.js     # MIDI 解析、音频提取、音高折叠、布局坐标、.litematic 结构、位打包、gzip
+node tests/run-tests.js     # MIDI 解析、音频提取、音高折叠、编辑操作、布局坐标、.litematic 结构、位打包、gzip
 node tests/check-page.js    # 页面 id 引用、脚本加载顺序、图标规范
+node tests/smoke-render.js  # 卷帘绘制、加/拖/删交互回调（canvas 桩）
 ```
 
-两个脚本都是零依赖，直接跑 Node 即可。
+三个脚本都是零依赖，直接跑 Node 即可。

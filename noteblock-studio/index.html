@@ -159,9 +159,39 @@
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M4 6h16M4 12h16M4 18h10" />
         </svg>
-        声部与音色
+        声部与垫方块
       </h2>
       <div class="layer-list" id="layerList"></div>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5 9v10h14V9" />
+          <path d="M3 9l9-6 9 6" />
+          <path d="M9 19v-6h6v6" />
+        </svg>
+        音效包
+      </h2>
+      <p class="card-note">加载游戏真实采样后，试听与游戏内一致；不加载则为合成近似。</p>
+      <div class="button-row">
+        <button class="button button-secondary" id="sampleFolderBtn">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 7h6l2 2h10v10H3z" />
+          </svg>
+          选择文件夹
+        </button>
+        <button class="button button-secondary" id="sampleFilesBtn">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9z" />
+            <path d="M13 3v6h6" />
+          </svg>
+          选择文件
+        </button>
+      </div>
+      <input type="file" id="sampleFolderInput" webkitdirectory directory multiple hidden>
+      <input type="file" id="sampleFilesInput" accept=".ogg,audio/ogg" multiple hidden>
+      <p class="sample-status" id="sampleStatus">未加载 · 使用合成近似音色</p>
     </section>
   </aside>
 
@@ -226,6 +256,7 @@
 <script src="js/midi.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/song.js"></script>
+<script src="js/samples.js"></script>
 <script src="js/layout.js"></script>
 <script src="js/litematic.js"></script>
 <script src="js/synth.js"></script>

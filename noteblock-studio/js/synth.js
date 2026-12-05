@@ -30,6 +30,11 @@
     var endTime = 0;
     var voices = [];
     var onStop = null;
+    var sampleBank = null;
+
+    function setSampleBank(bank) {
+      sampleBank = bank;
+    }
 
     function ensureContext() {
       if (!ctx) {
@@ -92,7 +97,25 @@
       voices.push(source);
     }
 
+    function scheduleSample(buffer, time, key) {
+      var source = ctx.createBufferSource();
+      source.buffer = buffer;
+      // 与游戏同一套换算：note 12 原速，每半音 ×2^(1/12)
+      source.playbackRate.value = root.SampleBank.playbackRateFor(key);
+      source.connect(ctx.destination);
+      source.start(time);
+      voices.push(source);
+    }
+
     function scheduleNote(note, instrument, time) {
+      if (sampleBank) {
+        var buffer = sampleBank.get(instrument);
+        if (buffer) {
+          scheduleSample(buffer, time, note.key);
+          return;
+        }
+      }
+
       var frequency = frequencyOf(note.key);
       switch (instrument) {
         case 'basedrum': {
@@ -180,6 +203,7 @@
       stop: stop,
       tick: tick,
       isPlaying: isPlaying,
+      setSampleBank: setSampleBank,
       setOnStop: function (handler) { onStop = handler; }
     };
   }

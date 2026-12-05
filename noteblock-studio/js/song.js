@@ -6,24 +6,24 @@
   var PITCH_MIN_MIDI = 54; // F#3
   var PITCH_MAX_MIDI = 78; // F#5
 
-  // 乐器由音符盒下方方块决定，换音色就是换这块方块
+  // 乐器由音符盒下方方块决定：改音色 = 改垫在下面的方块，导出与界面必须同步显示
   var INSTRUMENTS = [
-    { id: 'harp', label: '钢琴', block: 'minecraft:dirt' },
-    { id: 'bass', label: '贝斯', block: 'minecraft:oak_planks' },
-    { id: 'basedrum', label: '底鼓', block: 'minecraft:stone' },
-    { id: 'snare', label: '军鼓', block: 'minecraft:sand' },
-    { id: 'hat', label: '踩镲', block: 'minecraft:glass' },
-    { id: 'bell', label: '钟', block: 'minecraft:gold_block' },
-    { id: 'flute', label: '长笛', block: 'minecraft:clay' },
-    { id: 'chime', label: '风铃', block: 'minecraft:packed_ice' },
-    { id: 'guitar', label: '吉他', block: 'minecraft:white_wool' },
-    { id: 'xylophone', label: '木琴', block: 'minecraft:bone_block' },
-    { id: 'iron_xylophone', label: '铁琴', block: 'minecraft:iron_block' },
-    { id: 'cow_bell', label: '牛铃', block: 'minecraft:soul_sand' },
-    { id: 'didgeridoo', label: '迪吉里杜管', block: 'minecraft:pumpkin' },
-    { id: 'bit', label: '芯片音', block: 'minecraft:emerald_block' },
-    { id: 'banjo', label: '班卓琴', block: 'minecraft:hay_block' },
-    { id: 'pling', label: '电钢琴', block: 'minecraft:glowstone' }
+    { id: 'harp', label: '钢琴', block: 'minecraft:dirt', blockLabel: '泥土', blockColor: '#8b5a2b' },
+    { id: 'bass', label: '贝斯', block: 'minecraft:oak_planks', blockLabel: '橡木木板', blockColor: '#b98a54' },
+    { id: 'basedrum', label: '底鼓', block: 'minecraft:stone', blockLabel: '石头', blockColor: '#9aa0a6' },
+    { id: 'snare', label: '军鼓', block: 'minecraft:sand', blockLabel: '沙子', blockColor: '#e3d5a1' },
+    { id: 'hat', label: '踩镲', block: 'minecraft:glass', blockLabel: '玻璃', blockColor: '#cfe8f5' },
+    { id: 'bell', label: '钟', block: 'minecraft:gold_block', blockLabel: '金块', blockColor: '#f2c744' },
+    { id: 'flute', label: '长笛', block: 'minecraft:clay', blockLabel: '黏土块', blockColor: '#a8a29a' },
+    { id: 'chime', label: '风铃', block: 'minecraft:packed_ice', blockLabel: '浮冰', blockColor: '#9fd8ef' },
+    { id: 'guitar', label: '吉他', block: 'minecraft:white_wool', blockLabel: '白色羊毛', blockColor: '#f0f0f0' },
+    { id: 'xylophone', label: '木琴', block: 'minecraft:bone_block', blockLabel: '骨块', blockColor: '#e8e2cf' },
+    { id: 'iron_xylophone', label: '铁琴', block: 'minecraft:iron_block', blockLabel: '铁块', blockColor: '#c8ccd0' },
+    { id: 'cow_bell', label: '牛铃', block: 'minecraft:soul_sand', blockLabel: '灵魂沙', blockColor: '#6b4a3a' },
+    { id: 'didgeridoo', label: '迪吉里杜管', block: 'minecraft:pumpkin', blockLabel: '南瓜', blockColor: '#e08b2c' },
+    { id: 'bit', label: '芯片音', block: 'minecraft:emerald_block', blockLabel: '绿宝石块', blockColor: '#2fbf71' },
+    { id: 'banjo', label: '班卓琴', block: 'minecraft:hay_block', blockLabel: '干草块', blockColor: '#d9b74a' },
+    { id: 'pling', label: '电钢琴', block: 'minecraft:glowstone', blockLabel: '荧石', blockColor: '#e5c07b' }
   ];
 
   function instrumentById(id) {

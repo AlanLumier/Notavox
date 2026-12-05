@@ -39,6 +39,11 @@
     rebuildBtn: document.getElementById('rebuildBtn'),
     layerCard: document.getElementById('layerCard'),
     layerList: document.getElementById('layerList'),
+    sampleFolderBtn: document.getElementById('sampleFolderBtn'),
+    sampleFilesBtn: document.getElementById('sampleFilesBtn'),
+    sampleFolderInput: document.getElementById('sampleFolderInput'),
+    sampleFilesInput: document.getElementById('sampleFilesInput'),
+    sampleStatus: document.getElementById('sampleStatus'),
     playBtn: document.getElementById('playBtn'),
     stopBtn: document.getElementById('stopBtn'),
     zoomRange: document.getElementById('zoomRange'),
@@ -61,6 +66,7 @@
     fileType: '',
     audioData: null,
     audioWarning: '',
+    sampleBank: null,
     audioContext: null,
     player: null,
     raf: null
@@ -350,16 +356,37 @@
       });
       select.addEventListener('change', function () {
         layer.instrument = select.value;
-        layer.instrumentBlock = Song.instrumentById(select.value).block;
+        var picked = Song.instrumentById(select.value);
+        layer.instrumentBlock = picked.block;
         state.layout = Layout.build(song, {});
         updateStats(song, state.layout);
+        renderBlockChip(chip, picked);
         roll.draw();
-        setStatus('音色已切换为 ' + Song.instrumentById(select.value).label, 'ok');
+        setStatus('音色切换为「' + picked.label + '」，垫方块改为 ' + picked.blockLabel + '（' + picked.block + '）', 'ok');
       });
       row.appendChild(select);
 
+      var chip = document.createElement('span');
+      chip.className = 'block-chip';
+      renderBlockChip(chip, Song.instrumentById(layer.instrument));
+
+      name.after(chip);
+
       el.layerList.appendChild(row);
     });
+  }
+
+  // 把"这个声部底下垫什么方块"直接标在界面上，导出与试听都以它为准
+  function renderBlockChip(chip, instrument) {
+    chip.textContent = '';
+    var dot = document.createElement('span');
+    dot.className = 'block-dot';
+    dot.style.background = instrument.blockColor;
+    var text = document.createElement('span');
+    text.textContent = instrument.blockLabel;
+    chip.appendChild(dot);
+    chip.appendChild(text);
+    chip.title = '垫方块：' + instrument.block + '（' + instrument.blockLabel + '）';
   }
 
   function updateStats(song, layout) {
@@ -392,6 +419,7 @@
     if (!state.song) return;
     if (!state.player) {
       state.player = Synth.createPlayer();
+      state.player.setSampleBank(state.sampleBank);
       state.player.setOnStop(function () {
         el.stopBtn.disabled = true;
         el.playBtn.disabled = false;
@@ -428,6 +456,28 @@
 
   function sanitizeFileName(name) {
     return (name || '乐曲').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
+  }
+
+  function loadSamples(files) {
+    if (!files || !files.length) return;
+    setStatus('正在加载音效包 …');
+
+    SampleBank.load(getAudioContext(), files).then(function (result) {
+      state.sampleBank = result.bank;
+      if (state.player) state.player.setSampleBank(result.bank);
+
+      if (result.loaded.length) {
+        var text = '已加载 ' + result.loaded.length + '/16 种音色（试听与游戏一致）';
+        if (result.missing.length) text += ' · 缺失：' + result.missing.join('、');
+        el.sampleStatus.textContent = text;
+        setStatus('音效包已加载：' + result.loaded.length + ' 种音色', 'ok');
+      } else {
+        el.sampleStatus.textContent = '未识别到音符盒采样，请选择 note_block 文件夹';
+        setStatus('没有识别到 harp.ogg 等采样文件', 'error');
+      }
+    }).catch(function (error) {
+      setStatus('音效包加载失败：' + (error.message || '未知错误'), 'error');
+    });
   }
 
   function download(bytes, fileName) {
@@ -498,6 +548,17 @@
   el.playBtn.addEventListener('click', startPlayback);
   el.stopBtn.addEventListener('click', stopPlayback);
   el.exportBtn.addEventListener('click', exportLitematic);
+
+  el.sampleFolderBtn.addEventListener('click', function () { el.sampleFolderInput.click(); });
+  el.sampleFilesBtn.addEventListener('click', function () { el.sampleFilesInput.click(); });
+  el.sampleFolderInput.addEventListener('change', function () {
+    loadSamples(el.sampleFolderInput.files);
+    el.sampleFolderInput.value = '';
+  });
+  el.sampleFilesInput.addEventListener('change', function () {
+    loadSamples(el.sampleFilesInput.files);
+    el.sampleFilesInput.value = '';
+  });
 
   el.zoomRange.addEventListener('input', function () {
     roll.setZoom(Number(el.zoomRange.value));

@@ -8,7 +8,7 @@ const vm = require('vm');
 const zlib = require('zlib');
 
 const jsDir = path.join(__dirname, '..', 'js');
-['nbt.js', 'midi.js', 'audio.js', 'song.js', 'layout.js', 'litematic.js'].forEach((file) => {
+['nbt.js', 'midi.js', 'audio.js', 'song.js', 'samples.js', 'layout.js', 'litematic.js'].forEach((file) => {
   vm.runInThisContext(fs.readFileSync(path.join(jsDir, file), 'utf8'), { filename: file });
 });
 
@@ -341,7 +341,49 @@ test('裁剪开头静音后第一个音回到 tick 0', () => {
   assertEqual(kept.layers[0].notes[0].tick, 20, '不裁剪时保留原位置');
 });
 
-console.log('\n[10] gzip 压缩');
+console.log('\n[10] 音色与垫方块');
+test('16 种乐器都有垫方块与中文名', () => {
+  assertEqual(Song.INSTRUMENTS.length, 16, '乐器数量');
+  Song.INSTRUMENTS.forEach((instrument) => {
+    assert(instrument.block && instrument.block.indexOf('minecraft:') === 0, instrument.id + ' 缺少方块 id');
+    assert(instrument.blockLabel, instrument.id + ' 缺少方块中文名');
+    assert(/^#[0-9a-f]{6}$/i.test(instrument.blockColor), instrument.id + ' 缺少色标');
+  });
+});
+
+test('音色到方块的映射符合游戏规则', () => {
+  const expected = {
+    harp: 'minecraft:dirt',
+    bell: 'minecraft:gold_block',
+    chime: 'minecraft:packed_ice',
+    flute: 'minecraft:clay',
+    guitar: 'minecraft:white_wool',
+    basedrum: 'minecraft:stone',
+    snare: 'minecraft:sand',
+    hat: 'minecraft:glass',
+    bass: 'minecraft:oak_planks',
+    bit: 'minecraft:emerald_block',
+    pling: 'minecraft:glowstone'
+  };
+  Object.keys(expected).forEach((id) => {
+    assertEqual(Song.instrumentById(id).block, expected[id], id + ' 的垫方块');
+  });
+});
+
+test('采样文件名能被正确认领', () => {
+  assertEqual(SampleBank.normalizeName('harp.ogg'), 'harp', '普通文件名');
+  assertEqual(SampleBank.normalizeName('assets/minecraft/sounds/block/note_block/bell.OGG'), 'bell', '带路径与大写扩展名');
+  assertEqual(SampleBank.isKnown(SampleBank.normalizeName('iron_xylophone.ogg')), true, '铁琴应被识别');
+  assertEqual(SampleBank.isKnown(SampleBank.normalizeName('random.ogg')), false, '无关文件应被忽略');
+});
+
+test('播放速率与游戏音符盒换算一致', () => {
+  assertEqual(SampleBank.playbackRateFor(12), 1, 'note 12 原速');
+  assert(Math.abs(SampleBank.playbackRateFor(0) - 0.5) < 1e-9, 'note 0 应为半速');
+  assert(Math.abs(SampleBank.playbackRateFor(24) - 2) < 1e-9, 'note 24 应为双速');
+});
+
+console.log('\n[11] gzip 压缩');
 (async () => {
   const compressed = await Litematica.gzip(built.bytes);
   const restored = zlib.gunzipSync(Buffer.from(compressed));

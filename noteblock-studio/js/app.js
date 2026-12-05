@@ -360,6 +360,7 @@
     if (!hit || !state.song) return;
 
     var layer = state.song.layers[hit.layerIndex];
+    var removed = layer.notes[hit.noteIndex];
     layer.notes.splice(hit.noteIndex, 1);
 
     if (!state.song.layers.some(function (item) { return item.notes.length; })) {
@@ -371,7 +372,7 @@
     state.layout = Layout.build(state.song, {});
     updateStats(state.song, state.layout);
     roll.setSong(state.song);
-    setStatus('已删除 1 个音符', 'ok');
+    setStatus('已删除 ' + Song.noteName(removed.key + Song.PITCH_MIN_MIDI) + ' 这个音符', 'ok');
   });
 
   document.getElementById('roll').addEventListener('wheel', function (event) {

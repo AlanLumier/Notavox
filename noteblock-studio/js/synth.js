@@ -180,10 +180,9 @@
       stop: stop,
       tick: tick,
       isPlaying: isPlaying,
-      setOnStop: function (handler) { onStop = handler; },
-      context: function () { return ctx; }
+      setOnStop: function (handler) { onStop = handler; }
     };
   }
 
-  root.Synth = { createPlayer: createPlayer, frequencyOf: frequencyOf };
+  root.Synth = { createPlayer: createPlayer };
 })(globalThis);

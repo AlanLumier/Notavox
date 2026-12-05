@@ -18,7 +18,6 @@
     function u8() { return view.getUint8(pos++); }
     function u16() { var v = view.getUint16(pos); pos += 2; return v; }
     function u32() { var v = view.getUint32(pos); pos += 4; return v; }
-    function u16le() { var v = view.getUint16(pos, true); pos += 2; return v; }
 
     function vlq() {
       var value = 0;

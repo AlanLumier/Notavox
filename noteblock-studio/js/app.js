@@ -1,4 +1,4 @@
-// 页面交互：读文件 → 建曲 → 排版 → 试听 → 导出，全部在本地完成。
+// 页面交互：MIDI / 音频 → 建曲 → 排版 → 试听 → 导出，全程在本地完成。
 (function () {
   'use strict';
 
@@ -9,7 +9,8 @@
     mcVersion: '1.20.1',
     transpose: 0,
     maxLayers: 3,
-    durationLimit: 90
+    durationLimit: 90,
+    trimSilence: true
   };
 
   var el = {
@@ -17,6 +18,7 @@
     dropzone: document.getElementById('dropzone'),
     fileMeta: document.getElementById('fileMeta'),
     metaName: document.getElementById('metaName'),
+    metaType: document.getElementById('metaType'),
     metaNotes: document.getElementById('metaNotes'),
     metaDuration: document.getElementById('metaDuration'),
     metaTracks: document.getElementById('metaTracks'),
@@ -24,8 +26,10 @@
     songAuthor: document.getElementById('songAuthor'),
     mcVersion: document.getElementById('mcVersion'),
     transpose: document.getElementById('transpose'),
+    autoTuneBtn: document.getElementById('autoTuneBtn'),
     maxLayers: document.getElementById('maxLayers'),
     durationLimit: document.getElementById('durationLimit'),
+    trimSilence: document.getElementById('trimSilence'),
     rebuildBtn: document.getElementById('rebuildBtn'),
     layerCard: document.getElementById('layerCard'),
     layerList: document.getElementById('layerList'),
@@ -48,6 +52,8 @@
     song: null,
     layout: null,
     fileName: '',
+    fileType: '',
+    audioContext: null,
     player: null,
     raf: null
   };
@@ -87,6 +93,7 @@
     el.transpose.value = settings.transpose;
     el.maxLayers.value = String(settings.maxLayers);
     el.durationLimit.value = String(settings.durationLimit);
+    el.trimSilence.checked = settings.trimSilence !== false;
   }
 
   function readSettings() {
@@ -96,26 +103,35 @@
       mcVersion: el.mcVersion.value,
       transpose: Number(el.transpose.value) || 0,
       maxLayers: Number(el.maxLayers.value) || 3,
-      durationLimit: Number(el.durationLimit.value) || 90
+      durationLimit: Number(el.durationLimit.value) || 90,
+      trimSilence: el.trimSilence.checked
     };
+  }
+
+  function getAudioContext() {
+    if (!state.audioContext) {
+      state.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    return state.audioContext;
+  }
+
+  function looksLikeMidi(bytes) {
+    return bytes.length > 12 &&
+      bytes[0] === 0x4d && bytes[1] === 0x54 && bytes[2] === 0x68 && bytes[3] === 0x64;
   }
 
   function readFile(file) {
     if (!file) return;
-    setStatus('正在解析 ' + file.name + ' …');
+
+    setStatus('正在读取 ' + file.name + ' …');
     var reader = new FileReader();
 
     reader.onload = function () {
-      try {
-        var parsed = MIDI.parse(new Uint8Array(reader.result));
-        if (!parsed.noteCount) throw new Error('这个文件里没有音符');
-        state.parsed = parsed;
-        state.fileName = file.name.replace(/\.[^.]+$/, '');
-        renderFileMeta(file.name, parsed);
-        rebuild();
-      } catch (error) {
-        state.parsed = null;
-        setStatus(error.message || '解析失败', 'error');
+      var bytes = new Uint8Array(reader.result);
+      if (looksLikeMidi(bytes)) {
+        handleMidi(bytes, file.name);
+      } else {
+        handleAudio(reader.result, file.name);
       }
     };
 
@@ -126,9 +142,83 @@
     reader.readAsArrayBuffer(file);
   }
 
-  function renderFileMeta(name, parsed) {
+  function handleMidi(bytes, fileName) {
+    try {
+      var parsed = MIDI.parse(bytes);
+      if (!parsed.noteCount) throw new Error('这个文件里没有音符');
+      acceptParsed(parsed, fileName, 'MIDI');
+    } catch (error) {
+      resetParsed(error.message || 'MIDI 解析失败');
+    }
+  }
+
+  function handleAudio(buffer, fileName) {
+    setStatus('正在解码音频 …');
+
+    getAudioContext().decodeAudioData(buffer).then(function (audioBuffer) {
+      setStatus('正在提取旋律 …');
+      var channel = mixdown(audioBuffer);
+      var extraction = AudioPitch.extract(channel, audioBuffer.sampleRate);
+
+      if (!extraction.notes.length) {
+        throw new Error('这段音频里没有提取到旋律，试试更清晰的单声部片段');
+      }
+
+      var parsed = {
+        format: 'audio',
+        ppq: 0,
+        tracks: [{
+          index: 0,
+          name: '音频旋律',
+          notes: extraction.notes.map(function (note) {
+            return {
+              startSec: note.startSec,
+              endSec: note.endSec,
+              midi: note.midi,
+              velocity: 100,
+              channel: 0,
+              track: 0
+            };
+          })
+        }],
+        durationSec: extraction.durationSec,
+        noteCount: extraction.notes.length,
+        audioStats: extraction.stats
+      };
+
+      acceptParsed(parsed, fileName, '音频');
+    }).catch(function (error) {
+      resetParsed(error && error.message ? error.message : '音频解码失败');
+    });
+  }
+
+  function mixdown(audioBuffer) {
+    var length = audioBuffer.length;
+    var mix = new Float32Array(length);
+    for (var channel = 0; channel < audioBuffer.numberOfChannels; channel += 1) {
+      var data = audioBuffer.getChannelData(channel);
+      for (var i = 0; i < length; i += 1) mix[i] += data[i] / audioBuffer.numberOfChannels;
+    }
+    return mix;
+  }
+
+  function acceptParsed(parsed, fileName, type) {
+    state.parsed = parsed;
+    state.fileName = fileName.replace(/\.[^.]+$/, '');
+    state.fileType = type;
+    renderFileMeta(fileName, parsed, type);
+    rebuild();
+  }
+
+  function resetParsed(message) {
+    state.parsed = null;
+    setStatus(message, 'error');
+  }
+
+  function renderFileMeta(name, parsed, type) {
     el.fileMeta.hidden = false;
     el.metaName.textContent = name;
+    el.metaType.textContent = type;
     el.metaNotes.textContent = formatNumber(parsed.noteCount);
     el.metaDuration.textContent = parsed.durationSec.toFixed(1) + ' 秒';
     el.metaTracks.textContent = String(parsed.tracks.filter(function (track) { return track.notes.length; }).length);
@@ -145,7 +235,8 @@
         tickRate: 10,
         maxLayers: settings.maxLayers,
         transpose: settings.transpose,
-        durationLimitSec: settings.durationLimit
+        durationLimitSec: settings.durationLimit,
+        trimSilence: settings.trimSilence
       });
 
       if (!song.layers.length) throw new Error('没有任何音符落在可导出的范围内');
@@ -268,6 +359,15 @@
     if (state.player) state.player.stop();
   }
 
+  function autoTune() {
+    if (!state.parsed) return;
+    var offset = Song.suggestTranspose(state.parsed);
+    el.transpose.value = String(offset);
+    saveSettings(readSettings());
+    rebuild();
+    setStatus('已按旋律中位音高移调 ' + (offset > 0 ? '+' : '') + offset + ' 半音', 'ok');
+  }
+
   function sanitizeFileName(name) {
     return (name || '乐曲').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
   }
@@ -336,6 +436,7 @@
   });
 
   el.rebuildBtn.addEventListener('click', rebuild);
+  el.autoTuneBtn.addEventListener('click', autoTune);
   el.playBtn.addEventListener('click', startPlayback);
   el.stopBtn.addEventListener('click', stopPlayback);
   el.exportBtn.addEventListener('click', exportLitematic);
@@ -344,7 +445,7 @@
     roll.setZoom(Number(el.zoomRange.value));
   });
 
-  [el.transpose, el.maxLayers, el.durationLimit, el.mcVersion].forEach(function (input) {
+  [el.transpose, el.maxLayers, el.durationLimit, el.mcVersion, el.trimSilence].forEach(function (input) {
     input.addEventListener('change', function () {
       saveSettings(readSettings());
       if (state.parsed) rebuild();
@@ -376,10 +477,8 @@
   });
 
   document.getElementById('roll').addEventListener('wheel', function (event) {
-    if (event.shiftKey || Math.abs(event.deltaY) > 0) {
-      event.preventDefault();
-      roll.scrollBy(event.deltaX || event.deltaY);
-    }
+    event.preventDefault();
+    roll.scrollBy(event.deltaX || event.deltaY);
   }, { passive: false });
 
   window.addEventListener('resize', function () { roll.resize(); });

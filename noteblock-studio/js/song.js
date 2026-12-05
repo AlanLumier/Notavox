@@ -79,6 +79,18 @@
       .sort(function (a, b) { return b.notes.length - a.notes.length; })
       .slice(0, maxLayers);
 
+    // 掐掉开头静音，投影长度直接少一段空白
+    var trimOffset = 0;
+    if (opts.trimSilence !== false && chosen.length) {
+      var earliest = Infinity;
+      chosen.forEach(function (track) {
+        track.notes.forEach(function (note) {
+          if (note.startSec < earliest) earliest = note.startSec;
+        });
+      });
+      if (isFinite(earliest) && earliest > 0) trimOffset = earliest;
+    }
+
     var stats = { sourceNotes: parsed.noteCount, keptNotes: 0, droppedNotes: 0, foldedNotes: 0, clampedNotes: 0 };
 
     var layers = chosen.map(function (track, index) {
@@ -86,8 +98,8 @@
       var used = {};
 
       track.notes.forEach(function (note) {
-        if (note.startSec >= limitSec) { stats.droppedNotes += 1; return; }
-        var tick = Math.round(note.startSec * tickRate);
+        if (note.startSec - trimOffset >= limitSec) { stats.droppedNotes += 1; return; }
+        var tick = Math.round((note.startSec - trimOffset) * tickRate);
         var folded = foldPitch(note.midi + transpose);
         if (folded.folded) stats.foldedNotes += 1;
         if (folded.clamped) stats.clampedNotes += 1;
@@ -131,6 +143,21 @@
     };
   }
 
+  // 让中位音高落在音域中央，减少八度折叠带来的旋律跳动
+  function suggestTranspose(parsed) {
+    var pitches = [];
+    parsed.tracks.forEach(function (track) {
+      track.notes.forEach(function (note) { pitches.push(note.midi); });
+    });
+    if (!pitches.length) return 0;
+
+    pitches.sort(function (a, b) { return a - b; });
+    var median = pitches[Math.floor(pitches.length / 2)];
+    var center = (PITCH_MIN_MIDI + PITCH_MAX_MIDI) / 2;
+    var offset = Math.round(center - median);
+    return Math.max(-24, Math.min(24, offset));
+  }
+
   root.Song = {
     INSTRUMENTS: INSTRUMENTS,
     PITCH_MIN_MIDI: PITCH_MIN_MIDI,
@@ -139,6 +166,7 @@
     noteName: noteName,
     foldPitch: foldPitch,
     guessInstrument: guessInstrument,
+    suggestTranspose: suggestTranspose,
     fromMidi: fromMidi
   };
 })(globalThis);

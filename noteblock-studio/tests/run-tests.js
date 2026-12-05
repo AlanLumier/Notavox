@@ -8,7 +8,7 @@ const vm = require('vm');
 const zlib = require('zlib');
 
 const jsDir = path.join(__dirname, '..', 'js');
-['nbt.js', 'midi.js', 'song.js', 'layout.js', 'litematic.js'].forEach((file) => {
+['nbt.js', 'midi.js', 'audio.js', 'song.js', 'layout.js', 'litematic.js'].forEach((file) => {
   vm.runInThisContext(fs.readFileSync(path.join(jsDir, file), 'utf8'), { filename: file });
 });
 
@@ -257,7 +257,60 @@ test('解包结果与 grid 完全一致', () => {
   }
 });
 
-console.log('\n[8] gzip 压缩');
+console.log('\n[8] 音频旋律提取');
+
+function sineWave(frequency, seconds, rate, amplitude) {
+  const sampleRate = rate || 4000;
+  const data = new Float32Array(Math.floor(seconds * sampleRate));
+  for (let i = 0; i < data.length; i += 1) {
+    data[i] = Math.sin((2 * Math.PI * frequency * i) / sampleRate) * (amplitude || 0.5);
+  }
+  return data;
+}
+
+test('440Hz 单帧能识别出基频', () => {
+  const frame = sineWave(440, 0.2).subarray(0, 512);
+  const frequency = AudioPitch.detectPitch(frame, 4000);
+  assert(frequency !== null, '没有识别到基频');
+  assert(Math.abs(frequency - 440) < 12, '频率偏差过大: ' + frequency);
+});
+
+test('静音不产生音符', () => {
+  const result = AudioPitch.extract(new Float32Array(4000), 4000);
+  assertEqual(result.notes.length, 0, '静音音符数');
+});
+
+test('两个不同音高切成两个音符', () => {
+  const data = new Float32Array(4000 * 1.2);
+  data.set(sineWave(440, 0.6), 0);
+  data.set(sineWave(660, 0.6), 2400);
+  const result = AudioPitch.extract(data, 4000);
+  assertEqual(result.notes.length, 2, '音符数');
+  assert(Math.abs(result.notes[0].midi - 69) <= 1, '第一个音应为 A4(69)，实际 ' + result.notes[0].midi);
+  assert(Math.abs(result.notes[1].midi - 76) <= 1, '第二个音应为 E5(76)，实际 ' + result.notes[1].midi);
+});
+
+console.log('\n[9] 音域对齐与静音裁剪');
+test('自动移调把中位音高放到音域中央', () => {
+  const sample = { tracks: [{ notes: [{ midi: 80 }, { midi: 82 }] }] };
+  const offset = Song.suggestTranspose(sample);
+  assertEqual(offset, 66 - 82, '移调量');
+});
+
+test('裁剪开头静音后第一个音回到 tick 0', () => {
+  const sample = {
+    noteCount: 1,
+    durationSec: 2.5,
+    tracks: [{ name: 't', notes: [{ startSec: 2, endSec: 2.5, midi: 60, velocity: 100, channel: 0, track: 0 }] }]
+  };
+  const trimmed = Song.fromMidi(sample, { tickRate: 10, trimSilence: true });
+  assertEqual(trimmed.layers[0].notes[0].tick, 0, '裁剪后位置');
+
+  const kept = Song.fromMidi(sample, { tickRate: 10, trimSilence: false });
+  assertEqual(kept.layers[0].notes[0].tick, 20, '不裁剪时保留原位置');
+});
+
+console.log('\n[10] gzip 压缩');
 (async () => {
   const compressed = await Litematica.gzip(built.bytes);
   const restored = zlib.gunzipSync(Buffer.from(compressed));

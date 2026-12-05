@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Noteblock Studio · MIDI 转音符盒投影</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="app-header">
+  <div class="brand">
+    <svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M9 18V6l10-2v12" />
+      <circle cx="6" cy="18" r="3" />
+      <circle cx="16" cy="16" r="3" />
+    </svg>
+    <div class="brand-text">
+      <h1>Noteblock Studio</h1>
+      <p>MIDI → 音符盒阵列 → .litematic 投影</p>
+    </div>
+  </div>
+  <div class="header-badge" id="engineBadge">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M7 9h10M7 13h6" />
+    </svg>
+    <span>纯本地运行</span>
+  </div>
+</header>
+
+<main class="app-main">
+  <aside class="sidebar">
+    <section class="card">
+      <h2 class="card-title">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 16V4m0 0L7 9m5-5l5 5" />
+          <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+        </svg>
+        导入 MIDI
+      </h2>
+      <label class="dropzone" id="dropzone" for="fileInput">
+        <svg class="icon icon-xl" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 16V4m0 0L7 9m5-5l5 5" />
+          <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+        </svg>
+        <strong>点击或拖入 .mid 文件</strong>
+        <span>文件只在浏览器内解析，不会上传</span>
+      </label>
+      <input type="file" id="fileInput" accept=".mid,.midi,audio/midi" hidden>
+      <dl class="file-meta" id="fileMeta" hidden>
+        <div><dt>文件</dt><dd id="metaName">-</dd></div>
+        <div><dt>音符</dt><dd id="metaNotes">-</dd></div>
+        <div><dt>时长</dt><dd id="metaDuration">-</dd></div>
+        <div><dt>轨道</dt><dd id="metaTracks">-</dd></div>
+      </dl>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6l1.4 1.4m10 10l1.4 1.4m0-12.8l-1.4 1.4m-10 10L5.6 18.4" />
+        </svg>
+        转换参数
+      </h2>
+      <div class="field-grid">
+        <label class="field">
+          <span>歌名</span>
+          <input type="text" id="songName" placeholder="未命名乐曲" maxlength="48">
+        </label>
+        <label class="field">
+          <span>作者</span>
+          <input type="text" id="songAuthor" placeholder="你的名字" maxlength="32">
+        </label>
+        <label class="field">
+          <span>目标版本</span>
+          <select id="mcVersion">
+            <option value="1.20.1">1.20.1</option>
+            <option value="1.20.4">1.20.4</option>
+            <option value="1.21">1.21</option>
+            <option value="1.21.1">1.21.1</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>移调（半音）</span>
+          <input type="number" id="transpose" value="0" min="-24" max="24" step="1">
+        </label>
+        <label class="field">
+          <span>声部上限</span>
+          <select id="maxLayers">
+            <option value="1">1 声部</option>
+            <option value="2">2 声部</option>
+            <option value="3" selected>3 声部</option>
+            <option value="4">4 声部</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>时长上限</span>
+          <select id="durationLimit">
+            <option value="30">30 秒</option>
+            <option value="60">60 秒</option>
+            <option value="90" selected>90 秒</option>
+            <option value="180">180 秒</option>
+          </select>
+        </label>
+      </div>
+      <button class="button button-secondary" id="rebuildBtn" disabled>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M20 12a8 8 0 1 1-2.3-5.7" />
+          <path d="M20 4v5h-5" />
+        </svg>
+        重新生成
+      </button>
+    </section>
+
+    <section class="card" id="layerCard" hidden>
+      <h2 class="card-title">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 6h16M4 12h16M4 18h10" />
+        </svg>
+        声部与音色
+      </h2>
+      <div class="layer-list" id="layerList"></div>
+    </section>
+  </aside>
+
+  <section class="workspace">
+    <div class="card preview-card">
+      <div class="preview-toolbar">
+        <div class="transport">
+          <button class="button button-primary" id="playBtn" disabled>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7V5z" /></svg>
+            试听
+          </button>
+          <button class="button button-ghost" id="stopBtn" disabled>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1" /></svg>
+            停止
+          </button>
+        </div>
+        <label class="zoom-control">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="6" />
+            <path d="M20 20l-4.5-4.5M8 11h6M11 8v6" />
+          </svg>
+          <input type="range" id="zoomRange" min="2" max="40" value="10" step="1">
+        </label>
+      </div>
+      <div class="roll-wrap">
+        <canvas id="roll"></canvas>
+      </div>
+    </div>
+
+    <div class="card result-card">
+      <h2 class="card-title">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 19V5m0 14h16" />
+          <path d="M8 15v-4m4 4V7m4 8v-6" />
+        </svg>
+        导出结果
+      </h2>
+      <div class="stat-grid">
+        <div class="stat"><span class="stat-label">结构尺寸</span><span class="stat-value" id="statSize">-</span></div>
+        <div class="stat"><span class="stat-label">方块数</span><span class="stat-value" id="statBlocks">-</span></div>
+        <div class="stat"><span class="stat-label">声部</span><span class="stat-value" id="statLayers">-</span></div>
+        <div class="stat"><span class="stat-label">时长</span><span class="stat-value" id="statDuration">-</span></div>
+        <div class="stat"><span class="stat-label">调色板</span><span class="stat-value" id="statPalette">-</span></div>
+        <div class="stat"><span class="stat-label">八度折叠</span><span class="stat-value" id="statFolded">-</span></div>
+      </div>
+      <p class="hint" id="warnLine" hidden></p>
+      <div class="export-row">
+        <button class="button button-primary button-lg" id="exportBtn" disabled>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 4v12m0 0l-5-5m5 5l5-5" />
+            <path d="M4 19h16" />
+          </svg>
+          导出 .litematic
+        </button>
+        <span class="status" id="statusLine">等待导入文件</span>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script src="js/nbt.js"></script>
+<script src="js/midi.js"></script>
+<script src="js/song.js"></script>
+<script src="js/layout.js"></script>
+<script src="js/litematic.js"></script>
+<script src="js/synth.js"></script>
+<script src="js/render.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

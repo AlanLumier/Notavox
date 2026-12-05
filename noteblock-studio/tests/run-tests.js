@@ -1,0 +1,272 @@
+// 自检脚本：node tests/run-tests.js
+// 覆盖 MIDI 解析、音高折叠、布局坐标、.litematic 结构与位打包往返、gzip 压缩。
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const zlib = require('zlib');
+
+const jsDir = path.join(__dirname, '..', 'js');
+['nbt.js', 'midi.js', 'song.js', 'layout.js', 'litematic.js'].forEach((file) => {
+  vm.runInThisContext(fs.readFileSync(path.join(jsDir, file), 'utf8'), { filename: file });
+});
+
+let passed = 0;
+let failed = 0;
+
+function test(name, fn) {
+  try {
+    fn();
+    passed += 1;
+    console.log('  ok   ' + name);
+  } catch (error) {
+    failed += 1;
+    console.error('  FAIL ' + name + ' -> ' + error.message);
+  }
+}
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+function assertEqual(actual, expected, message) {
+  if (actual !== expected) {
+    throw new Error((message || '值不相等') + '：期望 ' + expected + '，实际 ' + actual);
+  }
+}
+
+// --- 极简 NBT 读取器，用来校验写出结果 ---
+function readNbt(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const decoder = new TextDecoder();
+  let pos = 0;
+
+  function u8() { return view.getUint8(pos++); }
+  function i16() { const v = view.getInt16(pos); pos += 2; return v; }
+  function i32() { const v = view.getInt32(pos); pos += 4; return v; }
+  function i64() { const v = view.getBigInt64(pos); pos += 8; return v; }
+  function f32() { const v = view.getFloat32(pos); pos += 4; return v; }
+  function f64() { const v = view.getFloat64(pos); pos += 8; return v; }
+  function str() { const len = view.getUint16(pos); pos += 2; const s = decoder.decode(bytes.subarray(pos, pos + len)); pos += len; return s; }
+
+  function payload(type) {
+    switch (type) {
+      case 1: return u8();
+      case 2: return i16();
+      case 3: return i32();
+      case 4: return i64();
+      case 5: return f32();
+      case 6: return f64();
+      case 7: { const len = i32(); const out = bytes.subarray(pos, pos + len); pos += len; return out; }
+      case 8: return str();
+      case 9: {
+        const element = u8();
+        const len = i32();
+        const items = [];
+        for (let i = 0; i < len; i += 1) items.push(payload(element));
+        return { element, items };
+      }
+      case 10: {
+        const compound = {};
+        for (;;) {
+          const childType = u8();
+          if (childType === 0) break;
+          const name = str();
+          compound[name] = payload(childType);
+        }
+        return compound;
+      }
+      case 11: { const len = i32(); const out = []; for (let i = 0; i < len; i += 1) out.push(i32()); return out; }
+      case 12: { const len = i32(); const out = []; for (let i = 0; i < len; i += 1) out.push(i64()); return out; }
+      default: throw new Error('未知标签类型 ' + type);
+    }
+  }
+
+  const rootType = u8();
+  assertEqual(rootType, 10, '根标签应为 compound');
+  str(); // 根名称为空
+  return payload(10);
+}
+
+// --- 构造一段最小可解析的 MIDI ---
+function buildMidi(notes) {
+  const ppq = 96;
+  const events = [];
+
+  function vlq(value) {
+    const bytes = [value & 0x7f];
+    let rest = value >> 7;
+    while (rest > 0) {
+      bytes.unshift((rest & 0x7f) | 0x80);
+      rest >>= 7;
+    }
+    return bytes;
+  }
+
+  events.push({ tick: 0, data: [0xff, 0x51, 0x03, 0x07, 0xa1, 0x20] }); // 500000us/quarter -> 120 BPM
+  notes.forEach((note) => {
+    events.push({ tick: note.start, data: [0x90, note.midi, note.velocity || 100] });
+    events.push({ tick: note.end, data: [0x80, note.midi, 0] });
+  });
+  events.push({ tick: Math.max(...notes.map((note) => note.end)) + 1, data: [0xff, 0x2f, 0x00] });
+  events.sort((a, b) => a.tick - b.tick);
+
+  const track = [];
+  let last = 0;
+  events.forEach((event) => {
+    track.push(...vlq(event.tick - last));
+    track.push(...event.data);
+    last = event.tick;
+  });
+
+  const header = [0x4d, 0x54, 0x68, 0x64, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x01, (ppq >> 8) & 0xff, ppq & 0xff];
+  const trackLength = track.length;
+  const trackHeader = [0x4d, 0x54, 0x72, 0x6b, (trackLength >> 24) & 0xff, (trackLength >> 16) & 0xff, (trackLength >> 8) & 0xff, trackLength & 0xff];
+  return new Uint8Array([...header, ...trackHeader, ...track]);
+}
+
+const midiBytes = buildMidi([
+  { start: 0, end: 96, midi: 60 },
+  { start: 96, end: 192, midi: 64 },
+  { start: 192, end: 288, midi: 67 }
+]);
+
+console.log('\n[1] NBT 基础类型往返');
+test('写出后能读回 compound / list / longArray', () => {
+  const bytes = NBT.write(NBT.compound({
+    name: NBT.string('测试'),
+    count: NBT.int(42),
+    flags: NBT.list('int', [NBT.int(1), NBT.int(2)]),
+    longs: NBT.longArray([1n, 2n])
+  }));
+  const root = readNbt(bytes);
+  assertEqual(root.name, '测试', '字符串');
+  assertEqual(root.count, 42, '整数');
+  assertEqual(root.flags.items.length, 2, '列表长度');
+  assertEqual(root.longs.length, 2, 'long 数组长度');
+  assertEqual(root.longs[1], 2n, 'long 值');
+});
+
+console.log('\n[2] MIDI 解析');
+const parsed = MIDI.parse(midiBytes);
+test('三个音符，时长约 1.5 秒（120 BPM）', () => {
+  assertEqual(parsed.noteCount, 3, '音符数量');
+  assert(Math.abs(parsed.durationSec - 1.5) < 0.01, '时长应接近 1.5 秒，实际 ' + parsed.durationSec);
+});
+test('音高与起始时间正确', () => {
+  const notes = parsed.tracks[0].notes;
+  assertEqual(notes[0].midi, 60, '第一个音');
+  assert(Math.abs(notes[1].startSec - 0.5) < 0.01, '第二个音起点 0.5s');
+  assert(Math.abs(notes[2].startSec - 1.0) < 0.01, '第三个音起点 1.0s');
+});
+
+console.log('\n[3] 音高折叠');
+test('F#3–F#5 内保持不变', () => {
+  assertEqual(Song.foldPitch(60).key, 6, 'MIDI 60 -> key 6');
+  assertEqual(Song.foldPitch(54).key, 0, 'MIDI 54 -> key 0');
+  assertEqual(Song.foldPitch(78).key, 24, 'MIDI 78 -> key 24');
+});
+test('越界按八度折叠', () => {
+  assertEqual(Song.foldPitch(84).key, 18, 'MIDI 84 折叠到 72');
+  assertEqual(Song.foldPitch(48).key, 6, 'MIDI 48 折叠到 60');
+  assertEqual(Song.foldPitch(120).key, 18, 'MIDI 120 折叠到 72');
+  assertEqual(Song.foldPitch(30).key, 0, 'MIDI 30 折叠到 54');
+});
+
+console.log('\n[4] 歌曲网格');
+const song = Song.fromMidi(parsed, { tickRate: 10, maxLayers: 3, durationLimitSec: 90 });
+test('tick 按 0.1 秒换算', () => {
+  const ticks = song.layers[0].notes.map((note) => note.tick);
+  assertEqual(ticks[0], 0, '第一个音 tick');
+  assertEqual(ticks[1], 5, '第二个音 tick');
+  assertEqual(ticks[2], 10, '第三个音 tick');
+});
+test('时长与统计', () => {
+  assertEqual(song.ticks, 11, 'tick 总数');
+  assertEqual(song.stats.keptNotes, 3, '保留音符数');
+});
+
+console.log('\n[5] 布局坐标');
+const layout = Layout.build(song, {});
+test('尺寸按 tick 推导', () => {
+  assertEqual(layout.size.x, 11 * 2 + 2, 'X 尺寸');
+  assertEqual(layout.size.y, 3, 'Y 尺寸');
+  assertEqual(layout.size.z, 1, 'Z 尺寸');
+});
+test('调色板首项是空气，且包含三种音高', () => {
+  assertEqual(layout.palette[0].name, 'minecraft:air', 'palette[0]');
+  const states = layout.palette.map((state) => Layout.stateKey(state));
+  assert(states.some((key) => key.includes('note=6')), '缺少 note=6');
+  assert(states.some((key) => key.includes('note=10')), '缺少 note=10');
+  assert(states.some((key) => key.includes('note=13')), '缺少 note=13');
+});
+test('每个 tick 都有中继器，拉杆在起点', () => {
+  const states = layout.palette.map((state) => state.name);
+  assert(states.includes('minecraft:repeater'), '缺少中继器');
+  assert(states.includes('minecraft:lever'), '缺少拉杆');
+  assert(states.includes('minecraft:redstone_wire'), '缺少红石粉');
+
+  const repeaterIndex = layout.palette.findIndex((state) => state.name === 'minecraft:repeater');
+  const gridAtTick = (tick) => layout.grid[2 + tick * 2 + 0 * layout.size.x + 1 * layout.size.x * layout.size.z];
+  assertEqual(gridAtTick(0), repeaterIndex, 'tick 0 的中继器位置');
+  assertEqual(gridAtTick(10), repeaterIndex, 'tick 10 的中继器位置');
+});
+
+console.log('\n[6] .litematic 结构');
+const built = Litematica.build(song, layout, { name: '测试曲', author: 'QA', mcVersion: '1.21' });
+const rootTag = readNbt(built.bytes);
+test('根字段正确', () => {
+  assertEqual(rootTag.Version, 5, 'Version');
+  assertEqual(rootTag.MinecraftDataVersion, 3953, '1.21 的 DataVersion');
+});
+test('Metadata 与 Region 尺寸一致', () => {
+  const region = rootTag.Regions.Main;
+  assertEqual(region.Size.x, layout.size.x, 'Region.Size.x');
+  assertEqual(region.Size.y, layout.size.y, 'Region.Size.y');
+  assertEqual(region.Size.z, layout.size.z, 'Region.Size.z');
+  assertEqual(rootTag.Metadata.TotalBlocks, layout.blockCount, 'TotalBlocks');
+  assertEqual(rootTag.Metadata.EnclosingSize.x, layout.size.x, 'EnclosingSize.x');
+});
+test('调色板条目带 Name 与 Properties', () => {
+  const palette = rootTag.Regions.Main.BlockStatePalette.items;
+  assertEqual(palette.length, layout.palette.length, '调色板长度');
+  assertEqual(palette[0].Name, 'minecraft:air', '首项名称');
+  const noteEntry = palette.find((entry) => entry.Name === 'minecraft:note_block');
+  assert(noteEntry && noteEntry.Properties, '音符盒条目缺少 Properties');
+  assert('instrument' in noteEntry.Properties, '缺少 instrument 属性');
+});
+
+console.log('\n[7] 位打包往返');
+test('解包结果与 grid 完全一致', () => {
+  const bits = Litematica.bitsFor(layout.palette.length);
+  const perLong = Math.floor(64 / bits);
+  const longs = rootTag.Regions.Main.BlockStates;
+  assertEqual(longs.length, Math.ceil(layout.grid.length / perLong), 'long 数量');
+
+  const unpacked = [];
+  longs.forEach((value) => {
+    for (let i = 0; i < perLong; i += 1) {
+      const raw = (value >> BigInt(i * bits)) & ((1n << BigInt(bits)) - 1n);
+      unpacked.push(Number(raw));
+    }
+  });
+
+  for (let i = 0; i < layout.grid.length; i += 1) {
+    assertEqual(unpacked[i], layout.grid[i], '索引 ' + i + ' 不一致');
+  }
+});
+
+console.log('\n[8] gzip 压缩');
+(async () => {
+  const compressed = await Litematica.gzip(built.bytes);
+  const restored = zlib.gunzipSync(Buffer.from(compressed));
+  test('压缩后可用 zlib 解开且内容一致', () => {
+    assertEqual(restored.length, built.bytes.length, '解压后长度');
+    assertEqual(Buffer.compare(restored, Buffer.from(built.bytes)), 0, '解压内容');
+    assert(compressed.length < built.bytes.length, '压缩后应更小');
+  });
+
+  console.log('\n结果：' + passed + ' 通过，' + failed + ' 失败');
+  if (failed > 0) process.exit(1);
+})();

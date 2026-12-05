@@ -62,6 +62,7 @@
     statFolded: document.getElementById('statFolded'),
     warnLine: document.getElementById('warnLine'),
     exportBtn: document.getElementById('exportBtn'),
+    nbsExportBtn: document.getElementById('nbsExportBtn'),
     statusLine: document.getElementById('statusLine')
   };
 
@@ -73,6 +74,7 @@
     fileType: '',
     audioData: null,
     audioWarning: '',
+    nbsParsed: null,
     sampleBank: null,
     audioContext: null,
     player: null,
@@ -167,7 +169,9 @@
 
     reader.onload = function () {
       var bytes = new Uint8Array(reader.result);
-      if (looksLikeMidi(bytes)) {
+      if (/\.nbs$/i.test(file.name) || NBS.isNbs(bytes)) {
+        handleNbs(bytes, file.name);
+      } else if (looksLikeMidi(bytes)) {
         handleMidi(bytes, file.name);
       } else {
         handleAudio(reader.result, file.name);
@@ -181,12 +185,31 @@
     reader.readAsArrayBuffer(file);
   }
 
+  function handleNbs(bytes, fileName) {
+    try {
+      var parsed = NBS.parse(bytes);
+      if (!parsed.notes.length) throw new Error('.nbs 里没有音符');
+
+      state.nbsParsed = parsed;
+      state.parsed = null;
+      state.audioData = null;
+      state.audioWarning = '';
+      state.fileName = fileName.replace(/\.[^.]+$/, '');
+      renderFileMeta(fileName, 'NBS 工程', parsed.notes.length, parsed.sourceSeconds, parsed.maxLayer + 1);
+      rebuild();
+    } catch (error) {
+      state.nbsParsed = null;
+      resetParsed(error.message || '.nbs 解析失败');
+    }
+  }
+
   function handleMidi(bytes, fileName) {
     try {
       var parsed = MIDI.parse(bytes);
       if (!parsed.noteCount) throw new Error('这个文件里没有音符');
       state.audioData = null;
       state.audioWarning = '';
+      state.nbsParsed = null;
       acceptParsed(parsed, fileName, 'MIDI');
     } catch (error) {
       resetParsed(error.message || 'MIDI 解析失败');
@@ -283,9 +306,11 @@
 
   function acceptParsed(parsed, fileName, type) {
     state.parsed = parsed;
+    state.nbsParsed = null;
     state.fileName = fileName.replace(/\.[^.]+$/, '');
     state.fileType = type;
-    renderFileMeta(fileName, parsed, type);
+    var trackCount = parsed.tracks.filter(function (track) { return track.notes.length; }).length;
+    renderFileMeta(fileName, type, parsed.noteCount, parsed.durationSec, trackCount);
     rebuild();
   }
 
@@ -294,18 +319,22 @@
     setStatus(message, 'error');
   }
 
-  function renderFileMeta(name, parsed, type) {
+  function renderFileMeta(name, type, noteCount, durationSec, trackCount) {
     el.fileMeta.hidden = false;
     el.metaName.textContent = name;
     el.metaType.textContent = type;
-    el.metaNotes.textContent = formatNumber(parsed.noteCount);
-    el.metaDuration.textContent = parsed.durationSec.toFixed(1) + ' 秒';
-    el.metaTracks.textContent = String(parsed.tracks.filter(function (track) { return track.notes.length; }).length);
+    el.metaNotes.textContent = formatNumber(noteCount);
+    el.metaDuration.textContent = durationSec.toFixed(1) + ' 秒';
+    el.metaTracks.textContent = String(trackCount);
   }
 
   // ---------- 建曲 ----------
 
   function rebuild() {
+    if (state.nbsParsed) {
+      buildFromNbs();
+      return;
+    }
     if (!state.parsed) return;
 
     var settings = readSettings();
@@ -321,23 +350,55 @@
       });
 
       if (!song.layers.length) throw new Error('没有任何音符落在可导出的范围内');
-
-      state.song = song;
-      state.activeLayer = 0;
-      state.pausedTick = 0;
-      state.history = [];
-      state.historyIndex = -1;
-      pushHistory('init');
-
-      refreshAll();
-      setStatus('已生成 ' + song.layers.length + ' 声部 / ' + formatNumber(countNotes(song)) + ' 个音符', 'ok');
+      activateSong(song, '已生成 ' + song.layers.length + ' 声部 / ' + formatNumber(countNotes(song)) + ' 个音符');
     } catch (error) {
-      state.song = null;
-      state.layout = null;
-      el.playBtn.disabled = true;
-      el.exportBtn.disabled = true;
-      setStatus(error.message || '生成失败', 'error');
+      deactivateSong(error.message);
     }
+  }
+
+  function buildFromNbs() {
+    var settings = readSettings();
+    saveSettings(settings);
+
+    try {
+      var song = NBS.toSong(state.nbsParsed, {
+        maxLayers: settings.maxLayers,
+        transpose: settings.transpose
+      });
+
+      if (!song.layers.length) throw new Error('.nbs 里没有可导入的音符');
+
+      if (song.stats.mixedInstruments > 0) {
+        state.audioWarning = '该工程有 ' + song.stats.mixedInstruments +
+          ' 个音符的音色与所在声部主音色不同，导入时已统一成主音色';
+      } else {
+        state.audioWarning = '';
+      }
+
+      activateSong(song, '已导入 .nbs：' + song.layers.length + ' 声部 / ' + formatNumber(countNotes(song)) + ' 个音符');
+    } catch (error) {
+      deactivateSong(error.message);
+    }
+  }
+
+  function activateSong(song, message) {
+    state.song = song;
+    state.activeLayer = 0;
+    state.pausedTick = 0;
+    state.history = [];
+    state.historyIndex = -1;
+    pushHistory('init');
+    refreshAll();
+    setStatus(message, 'ok');
+  }
+
+  function deactivateSong(message) {
+    state.song = null;
+    state.layout = null;
+    el.playBtn.disabled = true;
+    el.exportBtn.disabled = true;
+    el.nbsExportBtn.disabled = true;
+    setStatus(message || '生成失败', 'error');
   }
 
   function countNotes(song) {
@@ -354,6 +415,7 @@
     updateTransport();
     el.playBtn.disabled = false;
     el.rebuildBtn.disabled = false;
+    el.nbsExportBtn.disabled = false;
     el.progressRange.max = String(Math.max(1, state.song.ticks));
   }
 
@@ -752,6 +814,24 @@
     });
   }
 
+  function exportNbs() {
+    if (!state.song) return;
+    var settings = readSettings();
+
+    try {
+      var built = NBS.write(state.song, {
+        name: settings.songName || state.fileName || '未命名乐曲',
+        author: settings.songAuthor || 'Notavox',
+        description: '由 Notavox 网页版生成'
+      });
+      var name = sanitizeFileName(settings.songName || state.fileName) + '.nbs';
+      download(built.bytes, name);
+      setStatus('已导出 ' + name + '（' + formatNumber(built.noteCount) + ' 个音符）', 'ok');
+    } catch (error) {
+      setStatus(error.message || '导出 .nbs 失败', 'error');
+    }
+  }
+
   // ---------- 音效包 ----------
 
   function loadSamples(files) {
@@ -809,6 +889,7 @@
   el.undoBtn.addEventListener('click', undo);
   el.redoBtn.addEventListener('click', redo);
   el.exportBtn.addEventListener('click', exportLitematic);
+  el.nbsExportBtn.addEventListener('click', exportNbs);
 
   el.addLayerBtn.addEventListener('click', function () {
     if (!state.song) return;

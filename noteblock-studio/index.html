@@ -43,10 +43,10 @@
           <path d="M12 16V4m0 0L7 9m5-5l5 5" />
           <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
         </svg>
-        <strong>点击或拖入 .mid / .mp3 / .wav</strong>
+        <strong>点击或拖入 .mid / .nbs / .mp3 / .wav</strong>
         <span>文件只在浏览器内解析，不会上传</span>
       </label>
-      <input type="file" id="fileInput" accept=".mid,.midi,.mp3,.wav,.ogg,.flac,.m4a,audio/*" hidden>
+      <input type="file" id="fileInput" accept=".mid,.midi,.nbs,.mp3,.wav,.ogg,.flac,.m4a,audio/*" hidden>
       <dl class="file-meta" id="fileMeta" hidden>
         <div><dt>文件</dt><dd id="metaName">-</dd></div>
         <div><dt>类型</dt><dd id="metaType">-</dd></div>
@@ -266,6 +266,13 @@
           </svg>
           导出 .litematic
         </button>
+        <button class="button button-secondary button-lg" id="nbsExportBtn" disabled>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9z" />
+            <path d="M13 3v6h6" />
+          </svg>
+          导出 .nbs
+        </button>
         <span class="status" id="statusLine">等待导入文件</span>
       </div>
     </div>
@@ -278,6 +285,7 @@
 <script src="js/song.js"></script>
 <script src="js/samples.js"></script>
 <script src="js/layout.js"></script>
+<script src="js/nbs.js"></script>
 <script src="js/litematic.js"></script>
 <script src="js/synth.js"></script>
 <script src="js/render.js"></script>

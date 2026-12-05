@@ -8,7 +8,7 @@ const vm = require('vm');
 const zlib = require('zlib');
 
 const jsDir = path.join(__dirname, '..', 'js');
-['nbt.js', 'midi.js', 'audio.js', 'song.js', 'samples.js', 'layout.js', 'litematic.js'].forEach((file) => {
+['nbt.js', 'midi.js', 'audio.js', 'song.js', 'samples.js', 'layout.js', 'nbs.js', 'litematic.js'].forEach((file) => {
   vm.runInThisContext(fs.readFileSync(path.join(jsDir, file), 'utf8'), { filename: file });
 });
 
@@ -454,7 +454,103 @@ test('静音的声部不参与导出布局', () => {
   assert(fullLayout.layerCount >= 1, '未静音时应正常出布局');
 });
 
-console.log('\n[12] gzip 压缩');
+console.log('\n[12] .nbs 读写');
+
+function buildNbsFixture() {
+  const out = [];
+  const byte = (value) => out.push(value & 0xff);
+  const short = (value) => out.push(value & 0xff, (value >> 8) & 0xff);
+  const int = (value) => out.push(value & 0xff, (value >> 8) & 0xff, (value >> 16) & 0xff, (value >>> 24) & 0xff);
+  const str = (text) => {
+    const encoded = [...Buffer.from(text, 'utf8')];
+    int(encoded.length);
+    encoded.forEach(byte);
+  };
+
+  short(0);           // 新格式标记
+  byte(5);            // NBS 版本
+  byte(16);           // 原版乐器数量
+  short(10);          // 歌曲长度（tick）
+  short(1);           // 图层数量
+  str('Fixture');
+  str('QA');
+  str('');
+  str('');
+  short(1225);        // tempo 12.25 tick/s
+  byte(0); byte(0); byte(4);
+  int(0); int(0); int(0); int(0); int(0);
+  str('');
+  byte(0); byte(0); short(0);
+
+  // 一个音符：tick 3、layer 0、bell(7)、key 45(F#4)、velocity 100、pan 100、pitch 0
+  short(4);           // 从 -1 跳到 tick 3
+  short(1);           // 从 -1 跳到 layer 0
+  byte(7); byte(45); byte(100); byte(100); short(0);
+  short(0);           // 本 tick 结束
+  short(0);           // 音符区结束
+
+  str('Main'); byte(0); byte(100); byte(100);
+  byte(0);            // 自定义乐器数量
+
+  return new Uint8Array(out);
+}
+
+test('能解析规范构造的 .nbs 样本', () => {
+  const parsed = NBS.parse(buildNbsFixture());
+  assertEqual(parsed.meta.version, 5, '版本');
+  assert(Math.abs(parsed.meta.tempo - 12.25) < 1e-6, 'tempo 应为 12.25');
+  assertEqual(parsed.meta.name, 'Fixture', '歌名');
+  assertEqual(parsed.notes.length, 1, '音符数量');
+  assertEqual(parsed.notes[0].tick, 3, 'tick');
+  assertEqual(parsed.notes[0].instrument, 7, '乐器索引');
+  assertEqual(parsed.notes[0].key, 45, '按键');
+  assertEqual(parsed.layers[0].name, 'Main', '图层名');
+});
+
+test('.nbs 转内部歌曲模型时按秒换算', () => {
+  const parsed = NBS.parse(buildNbsFixture());
+  const converted = NBS.toSong(parsed, { maxLayers: 6 });
+  assertEqual(converted.layers.length, 1, '声部数');
+  assertEqual(converted.layers[0].instrument, 'bell', '音色');
+  assertEqual(converted.layers[0].instrumentBlock, 'minecraft:gold_block', '垫方块');
+  // 3 tick / 12.25 tps = 0.2449s -> 我们的 0.1s 网格应为 tick 2
+  assertEqual(converted.layers[0].notes[0].tick, 2, '换算后的 tick');
+  // NBS key 45 -> MIDI 66 -> 折叠后 key 12
+  assertEqual(converted.layers[0].notes[0].key, 12, '换算后的按键');
+});
+
+test('写出再读回内容一致', () => {
+  const source = Song.fromMidi(parsed, { tickRate: 10, maxLayers: 3 });
+  const written = NBS.write(source, { name: '往返测试', author: 'QA' });
+  const reparsed = NBS.parse(written.bytes);
+  const back = NBS.toSong(reparsed, { maxLayers: 6 });
+
+  assertEqual(reparsed.meta.name, '往返测试', '歌名回读');
+  assertEqual(reparsed.notes.length, written.noteCount, '写出的音符数与读回一致');
+  assertEqual(back.layers.length, source.layers.length, '声部数一致');
+
+  const sourceNotes = source.layers.reduce((sum, layer) => sum + layer.notes.length, 0);
+  const backNotes = back.layers.reduce((sum, layer) => sum + layer.notes.length, 0);
+  assertEqual(backNotes, sourceNotes, '音符总数一致');
+
+  const sourceTicks = source.layers[0].notes.map((note) => note.tick);
+  const backTicks = back.layers[0].notes.map((note) => note.tick);
+  assertEqual(backTicks.join(','), sourceTicks.join(','), '第一个声部的 tick 序列一致');
+
+  const sourceKeys = source.layers[0].notes.map((note) => note.key);
+  const backKeys = back.layers[0].notes.map((note) => note.key);
+  assertEqual(backKeys.join(','), sourceKeys.join(','), '第一个声部的按键序列一致');
+});
+
+test('写出字节以 0x00 0x00 开头且能被识别', () => {
+  const source = Song.fromMidi(parsed, { tickRate: 10 });
+  const written = NBS.write(source, { name: 'magic' });
+  assertEqual(written.bytes[0], 0, '首字节');
+  assertEqual(written.bytes[1], 0, '次字节');
+  assertEqual(NBS.isNbs(written.bytes), true, '应被识别为 NBS');
+});
+
+console.log('\n[13] gzip 压缩');
 (async () => {
   const compressed = await Litematica.gzip(built.bytes);
   const restored = zlib.gunzipSync(Buffer.from(compressed));

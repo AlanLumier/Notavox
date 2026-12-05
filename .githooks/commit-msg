@@ -1,0 +1,41 @@
+#!/bin/sh
+# 约定式提交校验：拦住不合规的提交信息，让 git log 能被脚本按 type(scope) 解析。
+# 启用方式：git config core.hooksPath .githooks
+# 合并与还原产生的提交信息不按此规则书写，直接放行。
+set -u
+
+commit_msg_file="$1"
+
+# 去掉注释行与空行，取首个非空行作为标题行
+subject=$(grep -v '^#' "$commit_msg_file" | grep -v '^[[:space:]]*$' | head -n 1)
+
+case "$subject" in
+  "Merge "* | "Revert "*)
+    exit 0
+    ;;
+esac
+
+if [ -z "$subject" ]; then
+  echo "commit-msg: 提交信息不能为空。" >&2
+  exit 1
+fi
+
+conventional_pattern='^(feat|fix|docs|style|refactor|test|chore)(\([A-Za-z0-9._/-]+\))?: .+'
+
+if printf '%s\n' "$subject" | grep -Eq "$conventional_pattern"; then
+  exit 0
+fi
+
+cat >&2 <<'EOF'
+commit-msg: 提交信息不符合约定式提交规范 type(scope): message
+
+  允许的 type：feat fix docs style refactor test chore
+  scope 可选，message 必填，冒号后必须有一个空格
+
+  示例：
+    feat(editor): 支持 Markdown 实时预览
+    fix: 修复本地存储读取失败
+    docs(repo): 补充仓库说明
+EOF
+
+exit 1
